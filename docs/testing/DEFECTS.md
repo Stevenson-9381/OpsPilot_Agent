@@ -187,7 +187,7 @@ Dev snapshots were frozen on `2026-12-02` before `lab/common/metrics.py` `DEFAUL
 - **ID:** `D-006`
 - **Severity:** `low`
 - **Feature:** `F0` / `F4` / `F13`
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (added `tests/test_api_settings.py` covering `Settings` fail-fast, `SecretStr` masking, and `get_settings()` caching; added `tests/test_rate_limits_and_stale_deploys.py` covering HTTP `429` on `/auth/login` and `/runs/{id}/cancel` plus `SnapshotBackend` reads on `stale_deploy_metadata` exports; `6 passed in 11.99s`)
 
 ### Summary
 - `F4-R12`: No dedicated test asserts HTTP `429` on `/auth/login` (`10/min/IP`) or `/runs` (`300/min/tenant`).
