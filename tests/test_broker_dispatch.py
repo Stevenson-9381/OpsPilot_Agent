@@ -1,9 +1,7 @@
 """Real-PostgreSQL + FakeTarget tests for Broker dispatch path (Feature 9)."""
 
 from __future__ import annotations
-from tests.pg_isolation import resolve_test_db_url
 
-import os
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -18,6 +16,7 @@ from broker.main import BrokerService
 from broker.target_client import FakeTarget, LabAdminClient
 from shared.plans import compute_action_key, plan_hash
 from shared.targets import DEFAULT_LAB_TARGETS_PATH, load_target_registry
+from tests.pg_isolation import resolve_test_db_url
 
 PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
@@ -170,7 +169,12 @@ def test_dispatch_applied_already_applied_precondition_4xx_uncertain_and_crash()
                 assert rn1 is not None and rn1.status == "verifying"
 
             ev_applied = _fetch_events(conn, e1)
-            assert [e[1] for e in ev_applied] == ["execution_claimed", "execution_dispatched", "execution_acknowledged"]
+            assert [e[1] for e in ev_applied] == [
+                "execution_claimed",
+                "prechecks_completed",
+                "execution_dispatched",
+                "execution_acknowledged",
+            ]
 
             # 2. ALREADY_APPLIED
             t2, r2, p2, e2, k2 = _seed_approved_execution(conn)
@@ -183,6 +187,7 @@ def test_dispatch_applied_already_applied_precondition_4xx_uncertain_and_crash()
             ev_already = _fetch_events(conn, e2)
             assert [e[1] for e in ev_already] == [
                 "execution_claimed",
+                "prechecks_completed",
                 "execution_dispatched",
                 "execution_acknowledged",
                 "already_applied",
@@ -208,7 +213,12 @@ def test_dispatch_applied_already_applied_precondition_4xx_uncertain_and_crash()
                 assert pl3 is not None and pl3.status == "superseded"
                 assert rn3 is not None and rn3.status == "escalated"
             ev_precond = _fetch_events(conn, e3)
-            assert [e[1] for e in ev_precond] == ["execution_claimed", "execution_dispatched", "execution_failed"]
+            assert [e[1] for e in ev_precond] == [
+                "execution_claimed",
+                "prechecks_completed",
+                "execution_dispatched",
+                "execution_failed",
+            ]
 
             # 4. 4xx -> failed, run -> escalated
             t4, r4, p4, e4, _ = _seed_approved_execution(conn)
@@ -242,16 +252,18 @@ def test_dispatch_applied_already_applied_precondition_4xx_uncertain_and_crash()
                 cur.execute(
                     "UPDATE app.action_executions SET status = 'failed' WHERE id = %s", (e5,)
                 )
-            _, _, _, e6, _ = _seed_approved_execution(conn)
+            _, r6, _, e6, _ = _seed_approved_execution(conn)
             with conn.cursor() as cur:
+                cur.execute("UPDATE app.runs SET status = 'executing' WHERE id = %s", (r6,))
                 cur.execute("UPDATE app.action_executions SET status = 'claimed' WHERE id = %s", (e6,))
                 cur.execute(
                     "UPDATE app.action_executions SET status = 'dispatched', lease_expires_at = clock_timestamp() - interval '5 seconds' WHERE id = %s",
                     (e6,),
                 )
             target6 = FakeTarget({"lab-orders": "v1.3.0"}, registry=registry)
+            target6.unavailable = True
             svc6 = BrokerService(SessionLocal, target6, registry)
-            assert svc6.process_next() == "uncertain"
+            assert svc6.process_next() == "escalated_unknown"
             assert target6.call_count == 0
             with conn.cursor() as cur:
                 cur.execute("UPDATE app.action_executions SET status = 'failed' WHERE id = %s", (e6,))
