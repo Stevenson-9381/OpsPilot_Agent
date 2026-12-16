@@ -44,7 +44,7 @@ async def test_readyz_degraded_when_postgres_fails() -> None:
 @pytest.mark.asyncio
 async def test_readyz_degraded_when_redis_fails() -> None:
     transport = ASGITransport(app=app)
-    with patch("apps.api.main.check_redis", return_value=False):
+    with patch("apps.api.main.check_postgres", return_value=True), patch("apps.api.main.check_redis", return_value=False):
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/readyz")
             assert response.status_code == 503

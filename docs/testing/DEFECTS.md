@@ -214,7 +214,7 @@ Running `.venv/Scripts/python.exe -m pytest -v -rs tests/test_mutation_detection
 - **ID:** `D-008`
 - **Severity:** `medium`
 - **Feature:** `F0` (Health & Readiness)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (patched `apps.api.main.check_postgres` to `return_value=True` in `tests/test_api.py::test_readyz_degraded_when_redis_fails`; failed `1 failed, 3 passed` before fix, `4 passed in 11.31s` after fix)
 
 ### Evidence
 `tests/test_api.py:53` failed with `AssertionError: assert 'degraded' == 'ok'` (`postgres_readiness_check_failed ... password authentication failed for user "opspilot"` on `127.0.0.1:5432`). Test mocks Redis failure but hits real `127.0.0.1:5432` Postgres instead of mocking Postgres readiness.
