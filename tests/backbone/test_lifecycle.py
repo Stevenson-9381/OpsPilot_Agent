@@ -25,6 +25,7 @@ Proves the backbone works before any agent exists:
 """
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import concurrent.futures
 import datetime
@@ -67,10 +68,7 @@ from apps.api.routers.runs import runs_rate_limiter
 from apps.api.services.run_service import RunService
 from tools.common.evidence_store import compute_content_hash
 
-DB_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql+psycopg://opspilot:opspilot_dev_pass@127.0.0.1:54333/opspilot",
-)
+DB_URL = resolve_test_db_url()
 
 
 @pytest.fixture(scope="module")

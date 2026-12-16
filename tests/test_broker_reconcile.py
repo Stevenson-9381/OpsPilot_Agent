@@ -1,6 +1,7 @@
 """Table-driven reconciliation and guard tests against FakeTarget (Feature 9)."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import os
 from datetime import datetime, timedelta, timezone
@@ -17,10 +18,7 @@ from broker.target_client import FakeTarget
 from shared.plans import compute_action_key, plan_hash
 from shared.targets import DEFAULT_LAB_TARGETS_PATH, load_target_registry
 
-PG_URL = os.environ.get(
-    "TEST_DB_URL",
-    "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-)
+PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
 
 

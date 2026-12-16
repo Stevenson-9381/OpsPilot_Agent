@@ -5,6 +5,7 @@ Offline cases use FakeTarget / httpx.MockTransport; DB-backed cases use TEST_DB_
 """
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import ast
 import logging
@@ -39,10 +40,7 @@ from shared.targets import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-PG_URL = os.environ.get(
-    "TEST_DB_URL",
-    "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-)
+PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
 
 

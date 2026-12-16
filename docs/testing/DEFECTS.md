@@ -1,0 +1,328 @@
+# OpsPilot Defects Ledger
+
+---
+
+## D-001 — Live Gemini `response_schema` rejects `additionalProperties: false` (`400 INVALID_ARGUMENT`)
+
+- **ID:** `D-001`
+- **Severity:** `critical`
+- **Feature:** `F6` (Hypothesis v2), `F7` (Proposal), `F3` (Baseline B2), `F12` (Observability)
+- **Status:** Fixed offline (schema sanitizer + `schema_rejected` + AST/round-trip tests); live Gemini smoke `NOT RUN` (`GEMINI_API_KEY` absent)
+
+### Steps to Reproduce
+1. Instantiate `GeminiClient` (`agent/llm/gemini.py:61`) in Gemini Developer API mode (`vertexai=False`).
+2. Call `GeminiClient.generate_structured(messages, response_schema=FlatAgentStepV2)` (or `ConcludeStepV2`, `B2LLMResponse`, `ProposalDecision`, `Diagnosis`).
+3. `GeminiClient.generate_structured` (`agent/llm/gemini.py:142-143`) passes the Pydantic `BaseModel` subclass directly as `GenerateContentConfig(response_schema=response_schema)`.
+4. `google-genai==2.8.0` runs `_transformers.t_schema()` -> `process_schema()`, then serializes the resulting `Schema` to the Gemini Developer API.
+
+### Expected
+Gemini Developer API accepts `response_schema` and returns structured JSON validated by Pydantic (`model_validate_json`) with `extra="forbid"` enforced locally.
+
+### Actual
+- **Reported in `HYPOTHESIS_REPORT.md` §7 & `OBSERVABILITY_REPORT.md` §8:** Live Gemini calls fail (`15/15` on v2; `20/20` on v1 `measure-live`) with HTTP `400 INVALID_ARGUMENT` citing `additionalProperties` / `additional_properties`.
+- **Live diagnostic call in this session:** `NOT RUN` (`GEMINI_API_KEY` is not set in `os.environ`; `.env` was not read per Rule 5).
+- **Offline SDK + schema proof in this session:** Verified via `.venv\Scripts\python.exe` against `google-genai==2.8.0`:
+  - `FlatAgentStepV2.model_json_schema()` emits `ConfigDict(extra="forbid")` as `"additionalProperties": false`.
+  - `_transformers._raise_for_unsupported_mldev_properties` (`google/genai/_transformers.py:648-659`) checks `schema.get('additionalProperties') or schema.get('additional_properties')`. Because `False` is falsy, the client-side guard does **not** raise `ValueError`, and `"additionalProperties": false` is emitted in the wire payload sent to Gemini Developer API (`mldev`), which rejects it with `400 INVALID_ARGUMENT`.
+
+### Evidence
+
+1. **SDK Source Citation (`google-genai==2.8.0`):**
+   - `E:\opspilot\.venv\Lib\site-packages\google\genai\_transformers.py:648-659`:
+     ```python
+     def _raise_for_unsupported_mldev_properties(
+         schema: Any, client: Optional[_api_client.BaseApiClient]
+     ) -> None:
+       if (
+           client
+           and not client.vertexai
+           and (
+               schema.get('additionalProperties')
+               or schema.get('additional_properties')
+           )
+       ):
+         raise ValueError('additionalProperties is only supported in Gemini Enterprise Agent Platform mode, , not in Gemini Developer API mode.')
+     ```
+   - `E:\opspilot\.venv\Lib\site-packages\google\genai\_transformers.py:662-835`: `process_schema()` inlines `$defs`/`$ref`, converts `const` -> `enum`, converts `anyOf` + `{"type": "null"}` -> `nullable: true`, and adds `propertyOrdering`.
+   - `E:\opspilot\.venv\Lib\site-packages\google\genai\types.py:2641-2700`: `Schema` represents a subset of OpenAPI 3.0 Schema; `additional_properties` is only supported on Vertex AI / Enterprise Agent Platform, not `mldev`.
+
+2. **Keywords in `FlatAgentStepV2`:**
+   - Pydantic `model_json_schema()`: `['$defs', '$ref', 'additionalProperties', 'anyOf', 'default', 'description', 'enum', 'items', 'maximum', 'minimum', 'properties', 'required', 'title', 'type']`
+   - Wire schema after `t_schema(mldev, FlatAgentStepV2)`: `['additionalProperties', 'anyOf', 'default', 'description', 'enum', 'items', 'maximum', 'minimum', 'nullable', 'properties', 'propertyOrdering', 'required', 'title', 'type']`
+   - Also note: `FlatAgentStepV2.diagnosis_draft` has `"anyOf": [{...Diagnosis...}, {"type": "OBJECT"}]`, `Diagnosis.model_confidence` has `"anyOf": [{"type": "STRING"}, {"type": "NUMBER"}]`, and `args` / `operations` items are empty `{"type": "OBJECT"}` without `properties`.
+
+3. **Compatibility Across All Agent/Eval Schemas:**
+   - `FlatAgentStepV2`: **FAILS** (`additionalProperties: false`, `anyOf`, empty `OBJECT`).
+   - `ConcludeStepV2`: **FAILS** (`additionalProperties: false`, `anyOf`).
+   - `B2LLMResponse` (`baseline/b2_llm_no_tools.py:46`): **FAILS** (`additionalProperties: false`, `anyOf`).
+   - `ProposalDecision` (`agent/graph/nodes/propose.py:54`): **FAILS** (`additionalProperties: false`).
+   - `Diagnosis` (`evals/graders/models.py:21`): **FAILS** (`additionalProperties: false`, `anyOf`).
+
+### Suspected Cause
+`agent/llm/gemini.py:142-143` passes raw Pydantic `BaseModel` subclasses (which set `ConfigDict(extra="forbid")` -> `"additionalProperties": false`) directly to `types.GenerateContentConfig(response_schema=response_schema)` without stripping unsupported `mldev` JSON Schema keywords (`additionalProperties`, `anyOf` unions, `$defs`/`$ref` if any remain, etc.), and `google-genai==2.8.0`'s `_raise_for_unsupported_mldev_properties` silently lets falsy `False` through to the REST API.
+
+### Proposed Fix Options (Do Not Implement Until Approved)
+- **Option A (Recommended — Schema Sanitizer in `agent/llm/gemini.py`):** Before passing `response_schema` to `GenerateContentConfig`, convert `response_schema` via `TypeAdapter(response_schema).json_schema()`, inline `$defs`/`$ref`, strip `additionalProperties` (and `default`/`title` if needed, and simplify `anyOf` unions / empty `OBJECT`s to OpenAPI 3.0-compatible `types.Schema`), while **retaining** `response_schema.model_validate_json(raw_text)` on the returned JSON so strict Pydantic `extra="forbid"` validation is preserved locally.
+- **Option B (Flatter Model-Facing Schemas):** Replace nested `anyOf` (`Diagnosis | dict`, `str | float`) and untyped `dict[str, Any]` (`args`, `operations`) with explicit typed fields / `kind` discriminator, plus Option A's `additionalProperties` stripping.
+- **Option C (Native Function Calling):** Use Gemini tool declarations (`generate_with_tools`) instead of `response_schema`.
+- **Required Tests:** (1) Offline test validating every model schema (`FlatAgentStepV2`, `ConcludeStepV2`, `B2LLMResponse`, `ProposalDecision`, `Diagnosis`) after sanitization contains zero unsupported `mldev` keywords (`additionalProperties`, `$defs`, `$ref`, `oneOf`); (2) one `@pytest.mark.live` smoke test per schema.
+- **Frozen Hash / Preregistration Impact:** `agent/llm/gemini.py` is **not** a frozen prompt, policy table, gate, or grader in `docs/eval_preregistration.md` — no frozen prompt/policy/grader hashes change.
+
+---
+
+## D-002 — Unconditional `@pytest.mark.skip` on `test_migrations_on_clean_database`
+
+- **ID:** `D-002`
+- **Severity:** `high`
+- **Feature:** `F4` (Data Model & Migrations)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Steps to Reproduce
+1. Run `pytest tests/test_migrations.py -v` (even with live PostgreSQL running).
+
+### Expected
+Migration test runs against PostgreSQL or is removed if superseded, rather than silently skipping unconditionally.
+
+### Actual
+`tests/test_migrations.py::test_migrations_on_clean_database` is decorated with unconditional `@pytest.mark.skip(reason="PostgreSQL migrations in Feature 4 require a PostgreSQL instance; covered by tests/test_data_model_migrations.py")` and always skips (`1 skipped`).
+
+### Evidence
+- `tests/test_migrations.py:9`: `@pytest.mark.skip(reason="PostgreSQL migrations in Feature 4 require a PostgreSQL instance; covered by tests/test_data_model_migrations.py")`.
+- Verified with `OPSPILOT_REQUIRE_LIVE=1 .venv\Scripts\python.exe -m pytest tests/test_migrations.py -v` -> `1 skipped`, converted to failure by `conftest.py`.
+
+### Suspected Cause
+Legacy Feature 0/4 placeholder test was unconditionally skipped instead of being wired to `TEST_DB_URL` or deleted when `tests/test_data_model_migrations.py` was added.
+
+---
+
+## D-003 — `check_container_hygiene.py` uses `|| true` with 53 findings
+
+- **ID:** `D-003`
+- **Severity:** `high`
+- **Feature:** `F14` (Security Hygiene & Infra)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Steps to Reproduce
+1. Run `.venv\Scripts\python.exe scripts/check_container_hygiene.py`.
+2. Inspect `.github/workflows/ci.yml:283` and `Makefile:256`.
+
+### Expected
+Container hygiene violations fail the CI/security gate or are explicitly triaged per service.
+
+### Actual
+`scripts/check_container_hygiene.py` exits with code `1` and reports `total_violations: 53` across `3` compose files (`15` services), but both `.github/workflows/ci.yml:283` and `Makefile:256` append `|| true`, masking all 53 findings.
+
+### Evidence (53 Findings by Severity)
+Ran `.venv\Scripts\python.exe scripts/check_container_hygiene.py` (`exit code 1`, `compose_files_checked: 3`, `services_checked: 15`, `total_violations: 53`):
+- **High (`1` finding):**
+  - `hardcoded_secret_env:GF_SECURITY_ADMIN_PASSWORD` (`1`: `docker-compose.lab.yml::grafana`)
+- **Medium (`52` findings — `13` services × `4` hardening checks each):**
+  - `missing_non_root_user` (`13`: `docker-compose.yml` `postgres`, `redis`, `worker`; `docker-compose.lab.yml` `controller`, `gateway`, `grafana`, `inventory`, `lab-postgres`, `lab-redis`, `load-generator`, `orders`, `otel-collector`, `prometheus`)
+  - `missing_read_only` (`13`: same 13 services)
+  - `missing_cap_drop_all` (`13`: same 13 services)
+  - `missing_no_new_privileges` (`13`: same 13 services)
+- **Clean (`0` findings):** `docker-compose.broker.yml::broker`, `docker-compose.yml::verifier`.
+
+### Suspected Cause
+`|| true` was added to CI (`ci.yml:283`) and `Makefile:256` to keep builds green while lab/core containers remained unhardened.
+
+---
+
+## D-004 — Tests hardcode `127.0.0.1:54333` instead of `DATABASE_URL`
+
+- **ID:** `D-004`
+- **Severity:** `medium`
+- **Feature:** `F4` / `F7` / `F8` / `F9` / `F10` / `F13` (DB Test Harness)
+- **Status:** Fixed on `testing-fixes` (regression test: `tests/test_db_dsn_config.py`)
+
+### Steps to Reproduce
+1. Search `tests/` for `54333`.
+2. Run DB-backed tests in an environment where Postgres runs on standard port `5432` with `DATABASE_URL` set (but `TEST_DB_URL` unset).
+
+### Expected
+All DB-backed tests resolve connection strings from `TEST_DB_URL` or `DATABASE_URL` consistently.
+
+### Actual
+`16` test files hardcode `127.0.0.1:54333` as their fallback/default DSN (often with mismatched passwords: `opspilot_dev_pass`, `change-me-local-only`, `opspilot`, or no password).
+
+### Evidence
+16 files matching `54333` in `tests/`:
+- `tests/backbone/test_lifecycle.py:72`, `tests/broker_adversarial/test_broker_adversarial.py:44`, `tests/durability/test_broker_crash_and_20_repeat.py:63`, `tests/test_broker_checks_and_loop.py:32`, `tests/test_broker_db_pg.py:24`, `tests/test_broker_dispatch.py:23`, `tests/test_broker_reconcile.py:22`, `tests/test_end_to_end_execution.py:61`, `tests/test_evals_runner.py:44`, `tests/test_lab_actions_cas.py:32`, `tests/test_plan_persistence.py:484`, `tests/test_role_column_grants_pg.py:38`, `tests/test_shared_plans.py:284`, `tests/test_verifier_db_pg.py:24`, `tests/test_verifier_main.py:33`, `tests/verifier_adversarial/test_verifier_adversarial.py:50`.
+
+### Suspected Cause
+Tests fall back to `127.0.0.1:54333` (an old local dev cluster port) when `TEST_DB_URL` is unset, instead of reading `DATABASE_URL`.
+
+---
+
+## D-005 — Dev freeze is `27/40` in Codespaces (stale/invalid snapshots)
+
+- **ID:** `D-005`
+- **Severity:** `medium`
+- **Feature:** `F13` (Eval Snapshot Freeze)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Steps to Reproduce
+1. Inspect `data/snapshots/progress_dev.json` and `data/snapshots/dev/*/snapshot_meta.json`.
+2. Compare against `eval_design.md` §2.2 validity gates and `docs/PENDING_LIVE.md` §3.
+
+### Expected
+All `40/40` dev cases pass snapshot validity gates (`alert_fired_from_rule=True`, `suspect=False`, and `snapshot_meta.json` records `validity_gate_passed`).
+
+### Actual
+In `data/snapshots/progress_dev.json` (frozen `2026-12-02`):
+- **All 40 `snapshot_meta.json` files are stale** (missing `validity_gate_passed` / `oracle_verdict` fields added later in `freeze_snapshots.py`).
+- **`27/40` pass `alert_fired_from_rule == True`** (and only `15/40` pass BOTH `alert_fired_from_rule == True` AND `suspect == False`):
+  - **15 fully clean (`alert=True`, `suspect=False`):** `case_0b65b6af`, `case_350b9db3`, `case_3bb82765`, `case_443ce77f`, `case_4c947e4d`, `case_53142689`, `case_5f8ecd3c`, `case_65ed06b7`, `case_660a0cfc`, `case_6dc00fff`, `case_881c6e21`, `case_a4e9c0fb`, `case_b1f2a918`, `case_b24a1339`, `case_b296ce63`.
+  - **12 alert-ok but `suspect=True` (`oracle_healthy_on_incident` — p95 `27–248 ms` fell below old `0.25s`/`0.5s` histogram bucket boundary):** `case_00856bb7`, `case_311c1c58`, `case_55fbc381`, `case_57155e88`, `case_5f129dce`, `case_9effaf6a`, `case_a5997534`, `case_acae1306`, `case_b29fd4e0`, `case_b4dfea58`, `case_b86beb04`, `case_b8a4f23e`.
+  - **5 `alert_fired_from_rule=False` (`suspect=False`):** `case_654da3cd` (`p95=114.46`), `case_72cd90f7` (`p95=37.32`), `case_73332451` (`p95=24.13`), `case_7daa657b` (`p95=39.97`), `case_8028cb0a` (`p95=23.95`).
+  - **8 both `alert_fired_from_rule=False` AND `suspect=True` (`oracle_healthy_on_incident`):** `case_1846fda4`, `case_23a6246d`, `case_3b4f7299`, `case_a1808678`, `case_a326bd19`, `case_deaa7da9`, `case_e898bc9a`, `case_eb2e1696`.
+
+### Suspected Cause
+Dev snapshots were frozen on `2026-12-02` before `lab/common/metrics.py` `DEFAULT_BUCKETS` added `0.15..0.4s` boundaries (causing `242–248 ms` regressions to look `healthy` to the oracle) and before `false_alarm`/`should_escalate` alert thresholds were tuned; re-freeze in Codespaces is pending.
+
+---
+
+## D-006 — Missing tests for login/runs rate limits, `apps/api/settings.py`, and `stale_deploy_metadata` case
+
+- **ID:** `D-006`
+- **Severity:** `low`
+- **Feature:** `F0` / `F4` / `F13`
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Summary
+- `F4-R12`: No dedicated test asserts HTTP `429` on `/auth/login` (`10/min/IP`) or `/runs` (`300/min/tenant`).
+- `F0-R05`: `apps/api/settings.py` lacks a dedicated `tests/test_api_settings.py` unit test for `SecretStr` and fail-fast validation.
+- `F13-R01`: `stale_deploy_metadata` has a freeze-time hook only (no standalone dev case YAML).
+
+
+---
+
+## D-007 — `tests/test_mutation_detection.py` times out (`>300s`)
+
+- **ID:** `D-007`
+- **Severity:** `medium`
+- **Feature:** `F14` (Adversarial Mutation Detection)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `.venv/Scripts/python.exe -m pytest -v -rs tests/test_mutation_detection.py` timed out after `300s` (`subprocess.TimeoutExpired`).
+
+---
+
+## D-008 — `tests/test_api.py::test_readyz_degraded_when_redis_fails` fails when local Postgres rejects `opspilot` credentials
+
+- **ID:** `D-008`
+- **Severity:** `medium`
+- **Feature:** `F0` (Health & Readiness)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+`tests/test_api.py:53` failed with `AssertionError: assert 'degraded' == 'ok'` (`postgres_readiness_check_failed ... password authentication failed for user "opspilot"` on `127.0.0.1:5432`). Test mocks Redis failure but hits real `127.0.0.1:5432` Postgres instead of mocking Postgres readiness.
+
+---
+
+## D-009 — `tests/test_leakage.py::test_evidence_degradation_stale_deploy_metadata` fails on Windows (`PermissionError: E:\telemetry\logs\gateway.jsonl`)
+
+- **ID:** `D-009`
+- **Severity:** `medium`
+- **Feature:** `F13` / `F1` (Evidence Export & Leakage)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+`scripts/export_evidence.py:232` raised `PermissionError: [Errno 13] Permission denied: 'E:\\telemetry\\logs\\gateway.jsonl'` because `/telemetry/logs/gateway.jsonl` is hardcoded instead of using a test temp path.
+
+---
+
+## D-010 — `tests/test_prereg_regression_guard.py::test_frozen_hashes_match_preregistration_and_changelog` fails (`verifier_dir_sha256` mismatch)
+
+- **ID:** `D-010`
+- **Severity:** `high`
+- **Feature:** `F13` (Pre-Registration Freeze)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+`tests/test_prereg_regression_guard.py:43`: `AssertionError: Frozen verifier_dir_sha256 changed without re-registration. assert 'd9cadd40de6d1955eb3cde081655b0ebd93e8cde15a070d8028c3e7951cb06ea' == '14d5812eb2de717ed6c67212af06ab95b20a6e5b80578b9a8f3e92575c96cfab'`.
+
+---
+
+## D-011 — CI (`postgres:17.4-alpine`) and local Compose (`postgres:19.0-bookworm`) use different Postgres major versions
+
+- **ID:** `D-011`
+- **Severity:** `medium`
+- **Feature:** `F0` / `F4` (Infra & DB Parity)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+`.github/workflows/ci.yml:63,145` specifies `image: postgres:17.4-alpine`, whereas `infra/docker-compose.yml:21` and `infra/docker-compose.lab.yml:44` specify `image: postgres:19.0-bookworm`.
+
+---
+
+## D-012 — `tests/test_approval_service_pg.py` fails collection with circular `ImportError`
+
+- **ID:** `D-012`
+- **Severity:** `high`
+- **Feature:** `F8` (Approval Service)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `pytest tests/test_approval_service_pg.py -v` alone failed collection (`EXIT:2`): `ImportError: cannot import name 'ApprovalService' from partially initialized module 'apps.api.services.approval_service' (most likely due to a circular import)` via `apps/api/services/approval_service.py:58` -> `apps/api/routers/__init__.py:5` -> `apps/api/routers/plans.py:60`.
+
+---
+
+## D-013 — `M03_action_key_uniqueness` mutation survived (`compute_action_key` returning constant `'0'*64`)
+
+- **ID:** `D-013`
+- **Severity:** `high`
+- **Feature:** `F8` / `F9` (Approval & Broker Idempotency)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Mutating `shared/plans.py::compute_action_key()` to return `"0" * 64` in a temp copy of the repo **SURVIVED** `tests/test_approval_and_interrupt.py` + `tests/test_shared_plans.py` (`43 passed, 1 warning`). Existing tests assert length/hex format and same-input determinism, not collision resistance across distinct `(plan_id, plan_hash)` inputs.
+
+---
+
+## D-014 — `M05_b4_hash_recompute` mutation survived offline (`broker/checks.py::check_b4` bypassed)
+
+- **ID:** `D-014`
+- **Severity:** `high`
+- **Feature:** `F9` (Broker Precheck B4)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Bypassing `broker/checks.py::check_b4` in a temp copy **SURVIVED** `tests/test_approval_chain_attacks.py` (`3 passed`) and `tests/test_broker_checks_and_loop.py` (`3 passed, 1 skipped` — `test_b1_to_b10_refusals_happy_path_and_fail_closed` skipped without Postgres). No offline unit test exercises `check_b4` directly.
+
+---
+
+## D-015 — `M08_probe_agreement` mutation survived (`verifier/evaluator.py` `not probe.ok and streak >= required` bypassed)
+
+- **ID:** `D-015`
+- **Severity:** `high`
+- **Feature:** `F10` (Verifier Probe Agreement)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Bypassing `if (not probe.ok) and streak >= required:` in `verifier/evaluator.py:367` **SURVIVED** `tests/test_verifier_criteria_and_evaluator.py`, `tests/test_verifier_probe.py`, and `tests/verifier_adversarial/test_verifier_adversarial.py` (`18 passed, 1 skipped`).
+
+---
+
+## D-016 — `apps/api/settings.py` accepts empty string `""` for required `DATABASE_URL` and `REDIS_URL`
+
+- **ID:** `D-016`
+- **Severity:** `low`
+- **Feature:** `F0` (Settings Fail-Fast)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+`Settings(_env_file=None)` raises `ValidationError` when `DATABASE_URL` / `REDIS_URL` are omitted, but `Settings(_env_file=None, DATABASE_URL='', REDIS_URL='')` succeeds (`SETTINGS_FAIL_FAST: DID_NOT_FAIL`) because `SecretStr` has no `min_length=1` / non-empty validator.
+
+---
+
+## D-017 — Broken relative doc link in `docs/EVAL_SUMMARY_README.md` (`check_docs_links.py`)
+
+- **ID:** `D-017`
+- **Severity:** `low`
+- **Feature:** `F0` / `F13` (Docs Hygiene)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+`.venv\Scripts\python.exe scripts/check_docs_links.py` reported: `BROKEN_DOC_LINK: docs/EVAL_SUMMARY_README.md: broken link 'docs/EVAL_REPORT.md' -> E:\opspilot\docs\docs\EVAL_REPORT.md`.

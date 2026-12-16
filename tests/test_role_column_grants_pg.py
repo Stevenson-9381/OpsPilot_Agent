@@ -9,6 +9,7 @@ Verifies:
 """
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import os
 from datetime import datetime, timedelta, timezone
@@ -33,10 +34,7 @@ from verifier.main import VerifierService
 
 PG_URL = os.environ.get(
     "TEST_DB_URL",
-    os.environ.get(
-        "DATABASE_URL",
-        "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-    ),
+    resolve_test_db_url(),
 )
 if PG_URL.startswith("postgresql://"):
     PG_URL = "postgresql+psycopg://" + PG_URL[len("postgresql://") :]

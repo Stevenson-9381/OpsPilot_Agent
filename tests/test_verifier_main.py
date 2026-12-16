@@ -1,6 +1,7 @@
 """Tests for verifier/main.py, verifier/settings.py, compose isolation, and DB lifecycle."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import ast
 import os
@@ -28,10 +29,7 @@ from verifier.target_state import ScriptedTargetStateSource
 
 PG_URL = os.environ.get(
     "TEST_DB_URL",
-    os.environ.get(
-        "DATABASE_URL",
-        "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-    ),
+    resolve_test_db_url(),
 )
 if PG_URL.startswith("postgresql://"):
     PG_URL = "postgresql+psycopg://" + PG_URL[len("postgresql://") :]

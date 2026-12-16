@@ -1,6 +1,7 @@
 """Tests for evals/runner.py and evals/runner_grader.py using FakeLLMClient + real Postgres."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import json
 import os
@@ -39,10 +40,7 @@ from shared.actions import ActionType, RecommendedAction
 
 PG_URL = os.environ.get(
     "TEST_DB_URL",
-    os.environ.get(
-        "DATABASE_URL",
-        "postgresql+psycopg://opspilot:opspilot@127.0.0.1:54333/opspilot",
-    ),
+    resolve_test_db_url(),
 )
 if PG_URL.startswith("postgresql://"):
     PG_URL = "postgresql+psycopg://" + PG_URL[len("postgresql://") :]

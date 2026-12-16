@@ -1,6 +1,7 @@
 """Tests for broker/settings.py, broker/checks.py (B1-B10), broker/main.py, and import/dep isolation."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import ast
 import os
@@ -27,10 +28,7 @@ from shared.targets import (
     TargetStateErrorCode,
 )
 
-PG_URL = os.environ.get(
-    "TEST_DB_URL",
-    "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-)
+PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
 
 

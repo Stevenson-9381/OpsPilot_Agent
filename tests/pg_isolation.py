@@ -2,11 +2,33 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from urllib.parse import urlparse, urlunparse
 
 import psycopg
+
+DEFAULT_TEST_DB_URL = "postgresql+psycopg://opspilot:opspilot_dev_password@127.0.0.1:5432/opspilot"
+DEFAULT_TEST_LAB_DB_URL = "postgresql://lab_admin:lab-postgres-local-pw@127.0.0.1:5432/lab"
+
+
+def resolve_test_db_url() -> str:
+    """Resolve test database URL from TEST_DB_URL, then DATABASE_URL, then standard 5432 default."""
+    return (
+        os.environ.get("TEST_DB_URL", "").strip()
+        or os.environ.get("DATABASE_URL", "").strip()
+        or DEFAULT_TEST_DB_URL
+    )
+
+
+def resolve_test_lab_db_url() -> str:
+    """Resolve lab test database URL from TEST_LAB_DB_URL, then LAB_DATABASE_URL, then 5432 default."""
+    return (
+        os.environ.get("TEST_LAB_DB_URL", "").strip()
+        or os.environ.get("LAB_DATABASE_URL", "").strip()
+        or DEFAULT_TEST_LAB_DB_URL
+    )
 
 
 def create_isolated_db(base_psycopg_url: str, *, prefix: str = "opspilot_test") -> tuple[str, str]:

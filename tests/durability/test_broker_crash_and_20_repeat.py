@@ -10,6 +10,7 @@ Proves:
 """
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import json
 import os
@@ -58,10 +59,7 @@ from shared.targets import DEFAULT_LAB_TARGETS_PATH, load_target_registry
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 ARTIFACTS_BASE = REPO_ROOT / "evals" / "results" / "broker"
 
-PG_URL = os.environ.get(
-    "TEST_DB_URL",
-    "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-)
+PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
 LAB_DB_URL = os.environ.get(
     "LAB_DATABASE_URL",
