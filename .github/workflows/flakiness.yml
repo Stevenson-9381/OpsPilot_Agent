@@ -2,6 +2,10 @@ name: Flakiness & Order-Dependence Check (T2b)
 
 on:
   workflow_dispatch:
+  # TEMPORARY: trigger flakiness workflow on testing-fixes push for Batch 1 verification
+  push:
+    branches:
+      - testing-fixes
 
 permissions:
   contents: read
