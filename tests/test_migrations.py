@@ -1,42 +1,59 @@
+from __future__ import annotations
+
 from pathlib import Path
 
+import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 
+from tests.pg_isolation import create_isolated_db, drop_isolated_db, resolve_test_db_url
 
-@pytest.mark.skip(reason="PostgreSQL migrations in Feature 4 require a PostgreSQL instance; covered by tests/test_data_model_migrations.py")
-def test_migrations_on_clean_database(tmp_path: Path) -> None:
-    db_file = tmp_path / "test_clean.db"
-    db_url = f"sqlite:///{db_file}"
+PG_URL = resolve_test_db_url()
+PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
 
-    # Verify database has no tables initially
-    engine = create_engine(db_url)
-    with engine.connect() as conn:
-        inspector = inspect(conn)
-        assert len(inspector.get_table_names()) == 0
 
-    # Configure Alembic to point to this clean database
-    alembic_cfg = Config("alembic.ini")
-    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+def _pg_available() -> bool:
+    try:
+        with psycopg.connect(PSYCOPG_URL, connect_timeout=2) as conn:
+            conn.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
 
-    # Run upgrade to head
-    command.upgrade(alembic_cfg, "head")
 
-    # Verify alembic_version table exists and has 0001_baseline
-    with engine.connect() as conn:
-        inspector = inspect(conn)
-        tables = inspector.get_table_names()
-        assert "alembic_version" in tables
+@pytest.mark.skipif(not _pg_available(), reason="Live PostgreSQL not reachable")
+def test_migrations_on_clean_database() -> None:
+    sa_url, psy_url = create_isolated_db(PSYCOPG_URL, prefix="mig_clean")
+    try:
+        alembic_cfg = Config("alembic.ini")
+        alembic_cfg.set_main_option("sqlalchemy.url", sa_url)
 
-        result = conn.execute(text("SELECT version_num FROM alembic_version"))
-        version = result.scalar()
-        assert version == "0001_baseline"
+        command.upgrade(alembic_cfg, "head")
+        engine = create_engine(sa_url)
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            assert "runs" in inspector.get_table_names(schema="app")
 
-    # Verify downgrade to base runs cleanly
-    command.downgrade(alembic_cfg, "base")
+        command.downgrade(alembic_cfg, "0001_baseline")
+        with engine.connect() as conn:
+            version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
+            assert version == "0001_baseline"
 
-    with engine.connect() as conn:
-        result = conn.execute(text("SELECT version_num FROM alembic_version"))
-        assert result.scalar() is None
+        command.upgrade(alembic_cfg, "head")
+    finally:
+        drop_isolated_db(PSYCOPG_URL, psy_url)
+
+
+def test_no_unconditional_skip_in_migrations() -> None:
+    """Regression test for D-002: no unconditional @pytest.mark.skip in test_migrations.py."""
+    import ast
+
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            for dec in node.decorator_list:
+                assert not ast.unparse(dec).startswith("pytest.mark.skip("), (
+                    f"Unconditional skip on {node.name}"
+                )

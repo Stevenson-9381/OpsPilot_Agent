@@ -75,7 +75,7 @@ Gemini Developer API accepts `response_schema` and returns structured JSON valid
 - **ID:** `D-002`
 - **Severity:** `high`
 - **Feature:** `F4` (Data Model & Migrations)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (regression test: `tests/test_migrations.py::test_no_unconditional_skip_in_migrations`)
 
 ### Steps to Reproduce
 1. Run `pytest tests/test_migrations.py -v` (even with live PostgreSQL running).
