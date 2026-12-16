@@ -45,6 +45,11 @@ def create_isolated_db(base_psycopg_url: str, *, prefix: str = "opspilot_test") 
                 (template_db,),
             )
             cur.execute(f'CREATE DATABASE "{iso_db}" TEMPLATE "{template_db}"')
+            cur.execute(f"ALTER DATABASE \"{iso_db}\" SET statement_timeout = '30s'")
+            cur.execute(f"ALTER DATABASE \"{iso_db}\" SET lock_timeout = '10s'")
+            cur.execute(
+                f"ALTER DATABASE \"{iso_db}\" SET idle_in_transaction_session_timeout = '60s'"
+            )
     iso_psycopg_url = urlunparse(parsed._replace(path=f"/{iso_db}"))
     iso_sa_url = iso_psycopg_url.replace("postgresql://", "postgresql+psycopg://", 1)
     # Clear any rows copied from the shared template DB so each module starts clean.

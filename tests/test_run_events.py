@@ -233,7 +233,8 @@ def test_ordered_delivery_under_concurrent_writers(client, setup_tenants, sessio
     for t in threads:
         t.start()
     for t in threads:
-        t.join()
+        t.join(timeout=30)
+        assert not t.is_alive(), "SSE concurrent writer thread timed out"
 
     assert len(errors) == 0, f"Thread errors: {errors}"
 
