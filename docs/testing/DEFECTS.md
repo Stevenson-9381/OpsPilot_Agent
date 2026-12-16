@@ -334,7 +334,7 @@ Bypassing `if (not probe.ok) and streak >= required:` in `verifier/evaluator.py:
 - **ID:** `D-018`
 - **Severity:** `medium`
 - **Feature:** `F4` (Test Isolation / RunService)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (changed `opened_at` in `tests/test_run_service.py` to `datetime.now(timezone.utc)`; `5 failed` before fix -> `5 passed` on clean PG18 DB)
 
 ### Evidence
 Running `tests/test_run_service.py` against a clean isolated PostgreSQL 18 database (`OPSPILOT_REQUIRE_LIVE=1`) failed `5/5`: `ProgrammingError: (psycopg.errors.CannotCoerce) cannot cast type uuid to timestamp with time zone`. `tests/test_run_service.py:82` sets `opened_at=session.execute(select(IncidentModel.created_at)).scalar() or uuid.uuid4()`, which falls back to `uuid.uuid4()` whenever `app.incidents` is empty.
@@ -346,7 +346,7 @@ Running `tests/test_run_service.py` against a clean isolated PostgreSQL 18 datab
 - **ID:** `D-019`
 - **Severity:** `medium`
 - **Feature:** `F8` (Durability & Crash Matrix)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (flushed `TenantModel`/`UserModel`/`RunModel` and added initial `RunEventModel` in `_seed_pg_review_run()`, plus `check_invariants(require_executions=False)` for pre-execution crash tests; `3 failed` before fix -> `3 passed` on PG18)
 
 ### Evidence
 Running `tests/durability/test_crash_and_duplicates.py` against an isolated PostgreSQL 18 database (`OPSPILOT_REQUIRE_LIVE=1`) failed `3/3` (`test_crash_c_wait_at_interrupt_preserves_needs_review`, `test_crash_d_kill_api_before_commit_and_retry`, `test_duplicate_delivery_20_concurrent_requests`): `IntegrityError: (psycopg.errors.ForeignKeyViolation) insert or update on table "incidents" violates foreign key constraint "incidents_tenant_id_fkey"`. `_seed_pg_review_run()` (`tests/durability/test_crash_and_duplicates.py:149-169`) adds `TenantModel`, `UserModel`, and `IncidentModel` in one session without `session.flush()` before `IncidentModel`.
@@ -358,7 +358,7 @@ Running `tests/durability/test_crash_and_duplicates.py` against an isolated Post
 - **ID:** `D-020`
 - **Severity:** `medium`
 - **Feature:** `F9` (Execution Broker)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (updated `BrokerService(...)` call in `tests/test_broker_checks_and_loop.py` to pass `target_client=` and `load_target_registry(...)`; `4 passed` on PG18)
 
 ### Evidence
 Running `tests/test_broker_checks_and_loop.py::test_b1_to_b10_refusals_happy_path_and_fail_closed` against PG18 failed at line 434 with `TypeError: BrokerService.__init__() got an unexpected keyword argument 'target_reader'`. (B1–B10, fail-closed, and `Allowed` assertions passed prior to line 434.)
@@ -370,7 +370,7 @@ Running `tests/test_broker_checks_and_loop.py::test_b1_to_b10_refusals_happy_pat
 - **ID:** `D-021`
 - **Severity:** `low`
 - **Feature:** `F9` (Broker Dispatch)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (updated expected event sequences in `tests/test_broker_dispatch.py` to include `'prechecks_completed'` and set `run.status='executing'` + `target6.unavailable=True` for crash-reconcile case 6; `1 passed in 22.96s` on PG18)
 
 ### Evidence
 Running `tests/test_broker_dispatch.py::test_dispatch_applied_already_applied_precondition_4xx_uncertain_and_crash` against PG18 failed at line 173: `At index 1 diff: 'prechecks_completed' != 'execution_dispatched'` (expected `['execution_claimed', 'execution_dispatched', 'execution_acknowledged']`).
@@ -382,7 +382,7 @@ Running `tests/test_broker_dispatch.py::test_dispatch_applied_already_applied_pr
 - **ID:** `D-022`
 - **Severity:** `medium`
 - **Feature:** `F9` (Broker Adversarial)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (removed invalid `'worker'` role insert into `app.users` in `tests/broker_adversarial/test_broker_adversarial.py::test_case2_worker_or_viewer_approval_refused` since `users_role_check` blocks `'worker'` at DB level; `16 passed` on PG18)
 
 ### Evidence
 Running `test_case2_worker_or_viewer_approval_refused` against PG18 failed at `tests/broker_adversarial/test_broker_adversarial.py:221`: `psycopg.errors.CheckViolation: new row for relation "users" violates check constraint "users_role_check"` when seeding `user_role='worker'`.

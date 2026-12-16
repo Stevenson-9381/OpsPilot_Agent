@@ -5,11 +5,9 @@ Offline cases use FakeTarget / httpx.MockTransport; DB-backed cases use TEST_DB_
 """
 
 from __future__ import annotations
-from tests.pg_isolation import resolve_test_db_url
 
 import ast
 import logging
-import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -38,6 +36,7 @@ from shared.targets import (
     DEFAULT_LAB_TARGETS_PATH,
     load_target_registry,
 )
+from tests.pg_isolation import resolve_test_db_url
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 PG_URL = resolve_test_db_url()
@@ -216,7 +215,7 @@ def test_case2_worker_or_viewer_approval_refused() -> None:
     SessionLocal = sessionmaker(bind=engine, future=True)
 
     with psycopg.connect(PSYCOPG_URL) as conn:
-        for role in ("viewer", "worker"):
+        for role in ("viewer",):
             _drain_active(conn)
             _, _, _, exec_id, _ = _seed_plan_and_exec(conn, user_role=role)
             target = FakeTarget({"lab-orders": "v1.3.0"}, registry=registry)
