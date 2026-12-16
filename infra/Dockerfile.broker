@@ -29,6 +29,7 @@ COPY apps/api/repositories/base.py apps/api/repositories/base.py
 COPY apps/api/repositories/run_repository.py apps/api/repositories/run_repository.py
 COPY apps/api/repositories/execution_repository.py apps/api/repositories/execution_repository.py
 COPY apps/api/services/run_service.py apps/api/services/run_service.py
+COPY apps/api/services/event_broadcaster.py apps/api/services/event_broadcaster.py
 COPY apps/api/services/__init__.py apps/api/services/__init__.py
 COPY broker/ broker/
 COPY observability/ observability/

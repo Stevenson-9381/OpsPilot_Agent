@@ -20,8 +20,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Layer 2: Copy shared common packages and seed tools
 COPY lab/__init__.py lab/
 COPY lab/common/ lab/common/
+COPY lab/controller_lib/ lab/controller_lib/
 COPY lab/seed/ lab/seed/
 COPY apps/ apps/
+COPY shared/ shared/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
