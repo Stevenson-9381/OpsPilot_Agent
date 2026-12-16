@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from shared.settings_validators import require_non_blank_secret
 
 
 class ControllerSettings(BaseSettings):
@@ -54,3 +56,8 @@ class ControllerSettings(BaseSettings):
         default="postgresql://lab_admin:lab-postgres-local-pw@lab-postgres:5432/lab",
         validation_alias="LAB_DATABASE_URL",
     )
+
+    @field_validator("controller_token", "harness_token", "lab_admin_token")
+    @classmethod
+    def _validate_tokens(cls, value: SecretStr) -> SecretStr:
+        return require_non_blank_secret(value)

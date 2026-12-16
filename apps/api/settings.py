@@ -1,7 +1,9 @@
 from functools import lru_cache
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from shared.settings_validators import reject_whitespace_secret, require_non_blank_secret
 
 
 class Settings(BaseSettings):
@@ -28,6 +30,16 @@ class Settings(BaseSettings):
         default=False, alias="ENFORCE_SEPARATION_OF_DUTIES"
     )
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    @field_validator("database_url", "redis_url")
+    @classmethod
+    def _validate_required_urls(cls, value: SecretStr) -> SecretStr:
+        return require_non_blank_secret(value)
+
+    @field_validator("postgres_password", "gemini_api_key")
+    @classmethod
+    def _validate_optional_secrets(cls, value: SecretStr) -> SecretStr:
+        return reject_whitespace_secret(value)
 
 
 @lru_cache

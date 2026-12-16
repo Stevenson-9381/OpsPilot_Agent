@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from shared.settings_validators import (
+    require_non_blank_optional_secret,
+    require_non_blank_secret,
+)
 from verifier.criteria import (
     HealthLimits,
     ProbeConfig,
@@ -64,6 +68,16 @@ class VerifierSettings(BaseSettings):
     probe_product_id: int = Field(default=9999, ge=1, alias="VERIFIER_PROBE_PRODUCT_ID")
     probe_qty: int = Field(default=1, ge=1, alias="VERIFIER_PROBE_QTY")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: SecretStr) -> SecretStr:
+        return require_non_blank_secret(value)
+
+    @field_validator("lab_database_url")
+    @classmethod
+    def _validate_lab_database_url(cls, value: SecretStr | None) -> SecretStr | None:
+        return require_non_blank_optional_secret(value)
 
     def to_health_limits(self) -> HealthLimits:
         """Builds HealthLimits with all window and probe settings hashed into verifier_version."""

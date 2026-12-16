@@ -71,7 +71,12 @@ def create_admin_auth_dependency(settings: LabSettings) -> Callable[[str | None]
         x_lab_admin_token: str | None = Header(default=None, alias="X-Lab-Admin-Token"),
     ) -> None:
         expected = settings.lab_admin_token.get_secret_value()
-        if not x_lab_admin_token or not secrets.compare_digest(x_lab_admin_token, expected):
+        if (
+            not x_lab_admin_token
+            or not x_lab_admin_token.strip()
+            or not expected.strip()
+            or not secrets.compare_digest(x_lab_admin_token, expected)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing lab admin token",

@@ -310,7 +310,7 @@ Bypassing `if (not probe.ok) and streak >= required:` in `verifier/evaluator.py:
 - **ID:** `D-016`
 - **Severity:** `low`
 - **Feature:** `F0` (Settings Fail-Fast)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (added `shared/settings_validators.py` non-blank/non-whitespace validators to `apps/api/settings.py`, `broker/settings.py`, `lab/common/settings.py`, `lab/controller/settings.py`, `verifier/settings.py`, and hardened whitespace token rejection in `lab/common/admin.py` and `lab/controller/api.py`; regression suite `tests/test_settings_and_token_validation.py` failed `25 failed, 1 passed` before fix — empty `X-Lab-Admin-Token` was already rejected with 401 — and passed `26 passed` after fix)
 
 ### Evidence
 `Settings(_env_file=None)` raises `ValidationError` when `DATABASE_URL` / `REDIS_URL` are omitted, but `Settings(_env_file=None, DATABASE_URL='', REDIS_URL='')` succeeds (`SETTINGS_FAIL_FAST: DID_NOT_FAIL`) because `SecretStr` has no `min_length=1` / non-empty validator.
