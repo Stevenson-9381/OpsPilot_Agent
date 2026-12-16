@@ -1,4 +1,4 @@
-.PHONY: install lint typecheck test test-slow migrate run-api up down reset db-up db-migrate db-reset db-seed test-backbone web-install web-dev web-test web-e2e web-lint demo-feature11 lab-up lab-down lab-smoke lab-lean codespace-setup worker run-offline-demo doctor demo-offline demo-lab demo-record test-all-offline test-agent test-hypothesis test-proposal test-approval test-durability demo-feature8 test-broker test-broker-live demo-feature9 broker-up broker-logs test-isolation test-verifier test-verifier-live demo-feature10 test-observability run-report measure-live eval-estimate eval-dev eval-report eval-sealed-verify eval-sealed-run eval-live-recovery test-eval-offline
+.PHONY: install lint typecheck test test-slow test-live-required migrate run-api up down reset db-up db-migrate db-reset db-seed test-backbone web-install web-dev web-test web-e2e web-lint demo-feature11 lab-up lab-down lab-smoke lab-lean codespace-setup worker run-offline-demo doctor demo-offline demo-lab demo-record test-all-offline test-agent test-hypothesis test-proposal test-approval test-durability demo-feature8 test-broker test-broker-live demo-feature9 broker-up broker-logs test-isolation test-verifier test-verifier-live demo-feature10 test-observability run-report measure-live eval-estimate eval-dev eval-report eval-sealed-verify eval-sealed-run eval-live-recovery test-eval-offline
 
 install:
 	uv sync --extra dev
@@ -14,6 +14,10 @@ test:
 
 test-slow:
 	uv run pytest -v -m slow
+
+test-live-required:
+	@python3 -c "import os, sys; assert os.environ.get('GEMINI_API_KEY'), 'GEMINI_API_KEY must be set for test-live-required'"
+	OPSPILOT_REQUIRE_LIVE=1 uv run pytest -v -m "lab or durability or live"
 
 migrate:
 	uv run alembic upgrade head

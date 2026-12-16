@@ -5,7 +5,13 @@ from pydantic import BaseModel, Field
 
 T = TypeVar("T", bound=BaseModel)
 
-LLMErrorType = Literal["provider_error", "timeout", "schema_validation_failed", "safety_blocked"]
+LLMErrorType = Literal[
+    "provider_error",
+    "timeout",
+    "schema_validation_failed",
+    "schema_rejected",
+    "safety_blocked",
+]
 
 
 class Message(BaseModel):

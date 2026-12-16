@@ -71,3 +71,10 @@
 - **Motivation from Live `proposal_v1` Run (`evals/results/proposal_v1/20261125_153328/`)**:
   1. **Unblock Upstream `v2` Schema (`GeminiClient`)**: Strip `additionalProperties` / `additional_properties` when translating `FlatAgentStepV2` (and `ProposalDecision`) for Gemini `generation_config.response_schema`, which blocked `15/15` live trials before reaching `propose_node`.
   2. **Standalone Proposal Probe**: Optionally evaluate `proposal_v1.md` directly on pre-diagnosed `S1`–`S4` states in addition to end-to-end `v2 -> propose` runs once `GeminiClient` schema sanitization is in place.
+
+---
+
+## Schema Sanitizer Change (`D-001`)
+- **Date**: 2026-12-16
+- **Note**: model-facing schema changed (D-001); preregistration must be re-created as v2 after dev rounds.
+- **Details**: `agent/llm/gemini.py` now sanitizes every `response_schema` via `sanitize_schema_for_gemini()` (inlines `$defs`/`$ref`, strips `additionalProperties` and unsupported `mldev` keywords, converts `anyOf` with `null` to `nullable: true`) while preserving strict Pydantic `extra="forbid"` validation on parsed responses. Frozen prompt files (`investigator_system_v1.md`, `investigator_system_v2.md`, `proposal_v1.md`) were not modified.

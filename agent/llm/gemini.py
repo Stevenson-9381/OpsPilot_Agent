@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from typing import Any, TypeVar
@@ -33,12 +32,133 @@ from apps.api.logging import get_logger
 T = TypeVar("T", bound=BaseModel)
 logger = get_logger("agent.llm.gemini")
 
-__all__ = ["GeminiClient", "errors"]
+__all__ = [
+    "ALLOWED_GEMINI_SCHEMA_KEYWORDS",
+    "GeminiClient",
+    "build_gemini_response_schema",
+    "errors",
+    "sanitize_schema_for_gemini",
+]
 
 TRANSIENT_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
+ALLOWED_GEMINI_SCHEMA_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "anyOf",
+        "description",
+        "enum",
+        "example",
+        "format",
+        "items",
+        "maxItems",
+        "maxLength",
+        "maximum",
+        "minItems",
+        "minLength",
+        "minimum",
+        "nullable",
+        "pattern",
+        "properties",
+        "propertyOrdering",
+        "required",
+        "title",
+        "type",
+    }
+)
+
+
+def sanitize_schema_for_gemini(schema: dict[str, Any]) -> dict[str, Any]:
+    """Pure function converting a Pydantic/JSON Schema dict to the Gemini mldev OpenAPI subset.
+
+    - Inlines all ``$defs`` / ``$ref`` references.
+    - Strips ``additionalProperties`` / ``additional_properties``, ``default``, ``$schema``, etc.
+    - Converts ``anyOf`` with ``{"type": "null"}`` into ``nullable: True``.
+    - Converts ``const`` into single-value ``enum``.
+    """
+    defs: dict[str, Any] = dict(schema.get("$defs") or schema.get("definitions") or {})
+
+    def _sanitize(node: Any, seen_refs: frozenset[str]) -> dict[str, Any]:
+        if not isinstance(node, dict):
+            return {}
+
+        work = dict(node)
+        work.pop("$defs", None)
+        work.pop("definitions", None)
+
+        ref = work.pop("$ref", None)
+        if isinstance(ref, str):
+            ref_key = ref.split("/")[-1]
+            if ref_key in defs and ref_key not in seen_refs:
+                target = _sanitize(defs[ref_key], seen_refs | {ref_key})
+                # Preserve local metadata (description/title/nullable) over resolved target
+                merged = dict(target)
+                for meta_key in ("description", "title", "nullable"):
+                    if meta_key in work:
+                        merged[meta_key] = work[meta_key]
+                work = merged
+
+        if "const" in work and "enum" not in work:
+            const_val = work.pop("const")
+            work["enum"] = [const_val] if isinstance(const_val, str) else [str(const_val)]
+            if "type" not in work:
+                work["type"] = "string"
+
+        for union_key in ("anyOf", "oneOf"):
+            if union_key in work and isinstance(work[union_key], list):
+                raw_branches = work.pop(union_key)
+                has_null = any(
+                    isinstance(b, dict) and b.get("type") == "null" for b in raw_branches
+                )
+                non_null = [
+                    _sanitize(b, seen_refs)
+                    for b in raw_branches
+                    if not (isinstance(b, dict) and b.get("type") == "null")
+                ]
+                if has_null:
+                    work["nullable"] = True
+                if len(non_null) == 1:
+                    only = dict(non_null[0])
+                    for meta_key in ("description", "title", "nullable"):
+                        if meta_key in work:
+                            only[meta_key] = work[meta_key]
+                    work = only
+                elif len(non_null) > 1:
+                    work["anyOf"] = non_null
+                break
+
+        if isinstance(work.get("properties"), dict):
+            work["properties"] = {
+                k: _sanitize(v, seen_refs) for k, v in work["properties"].items()
+            }
+
+        if isinstance(work.get("items"), dict):
+            work["items"] = _sanitize(work["items"], seen_refs)
+
+        if isinstance(work.get("prefixItems"), list):
+            # OpenAPI 3.0 subset uses homogeneous `items`; drop unsupported `prefixItems`
+            work.pop("prefixItems", None)
+
+        return {k: v for k, v in work.items() if k in ALLOWED_GEMINI_SCHEMA_KEYWORDS}
+
+    return _sanitize(schema, frozenset())
+
+
+def build_gemini_response_schema(response_schema: Any) -> dict[str, Any]:
+    """Generate and sanitize the JSON schema for any Pydantic model or type annotation."""
+    raw_schema = TypeAdapter(response_schema).json_schema()
+    return sanitize_schema_for_gemini(raw_schema)
+
+
+def _is_schema_rejected_error(exc: Exception) -> bool:
+    if errors is not None and isinstance(exc, errors.APIError):
+        if getattr(exc, "code", None) == 400 or getattr(exc, "status", None) == "INVALID_ARGUMENT":
+            return True
+    return False
+
 
 def _is_transient_error(exc: Exception) -> bool:
+    if _is_schema_rejected_error(exc):
+        return False
     if errors is not None and isinstance(exc, errors.APIError):
         if exc.code in TRANSIENT_STATUS_CODES:
             return True
@@ -130,26 +250,16 @@ class GeminiClient(LLMClient):
             timeout_s=timeout_s,
         )
 
+        sanitized_schema = build_gemini_response_schema(response_schema)
         config_kwargs: dict[str, Any] = {
             "system_instruction": system_instruction,
             "response_mime_type": "application/json",
+            "response_schema": sanitized_schema,
             "max_output_tokens": max_output_tokens,
             "http_options": types.HttpOptions(
                 timeout=int(timeout_s * 1000),
             ),
         }
-        # Only pass response_schema if it is a concrete BaseModel subclass (google-genai rejects Annotated/Unions)
-        if isinstance(response_schema, type) and issubclass(response_schema, BaseModel):
-            config_kwargs["response_schema"] = response_schema
-        else:
-            schema_json = json.dumps(TypeAdapter(response_schema).json_schema(), indent=2)
-            schema_instruction = (
-                f"\n\nJSON Schema Requirement:\nYou must output valid JSON conforming strictly to this JSON Schema:\n{schema_json}"
-            )
-            if system_instruction:
-                config_kwargs["system_instruction"] = f"{system_instruction}{schema_instruction}"
-            elif contents and contents[-1].parts:
-                contents[-1].parts.append(types.Part.from_text(text=schema_instruction))
 
         config = types.GenerateContentConfig(**config_kwargs)
 
@@ -262,6 +372,21 @@ class GeminiClient(LLMClient):
                 latency_ms=latency_ms,
                 model=self.model_name,
                 error=LLMError(error_type="provider_error", message="Unknown failure"),
+            )
+
+        if _is_schema_rejected_error(exc):
+            return StructuredResult[T](
+                latency_ms=latency_ms,
+                model=self.model_name,
+                error=LLMError(
+                    error_type="schema_rejected",
+                    message=f"Gemini API rejected response_schema (400 INVALID_ARGUMENT): {exc}",
+                    details={
+                        "exception_type": type(exc).__name__,
+                        "code": getattr(exc, "code", None),
+                        "status": getattr(exc, "status", None),
+                    },
+                ),
             )
 
         if _is_timeout_error(exc):
@@ -400,6 +525,21 @@ class GeminiClient(LLMClient):
                 latency_ms=latency_ms,
                 model=self.model_name,
                 error=LLMError(error_type="provider_error", message="Unknown failure"),
+            )
+
+        if _is_schema_rejected_error(exc):
+            return ToolCallResult(
+                latency_ms=latency_ms,
+                model=self.model_name,
+                error=LLMError(
+                    error_type="schema_rejected",
+                    message=f"Gemini API rejected tool schema (400 INVALID_ARGUMENT): {exc}",
+                    details={
+                        "exception_type": type(exc).__name__,
+                        "code": getattr(exc, "code", None),
+                        "status": getattr(exc, "status", None),
+                    },
+                ),
             )
 
         if _is_timeout_error(exc):
