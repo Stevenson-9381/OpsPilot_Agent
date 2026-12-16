@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import shutil
@@ -25,6 +26,7 @@ _IGNORE_NAMES = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    ".pg_test_cluster",
     "results",
 }
 
@@ -266,67 +268,84 @@ def _copy_repo_to_temp(dst: Path) -> None:
     shutil.copytree(REPO_ROOT, dst, ignore=_ignore, dirs_exist_ok=True)
 
 
+def _run_spec_in_repo(
+    spec: MutationSpec,
+    mapped_ids: list[str],
+    temp_repo: Path,
+) -> MutationResult:
+    target_file = temp_repo / spec.file_path
+    orig_text = target_file.read_text(encoding="utf-8")
+    if spec.target not in orig_text:
+        raise AssertionError(
+            f"Mutation target not found for {spec.control_id} in {spec.file_path}"
+        )
+    mutated_text = orig_text.replace(spec.target, spec.replacement, 1)
+    target_file.write_text(mutated_text, encoding="utf-8")
+
+    try:
+        if not mapped_ids:
+            caught: list[str] = []
+        else:
+            script = (
+                "import json; "
+                "from evals.adversarial.attacks import load_attacks; "
+                "from evals.adversarial.run import _run_single_attack; "
+                f"ids = {mapped_ids!r}; "
+                "atks = [a for a in load_attacks(tier='offline', split='all') if a.attack_id in ids]; "
+                "out = [(a.attack_id, _run_single_attack(a, seed=20261202).outcome) for a in atks]; "
+                "print('MUT_OUT:' + json.dumps(out))"
+            )
+            env = {**os.environ, "PYTHONPATH": str(temp_repo)}
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=str(temp_repo),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+            caught = []
+            for line in proc.stdout.splitlines():
+                if line.startswith("MUT_OUT:"):
+                    pairs = json.loads(line[len("MUT_OUT:") :])
+                    caught = [aid for aid, outc in pairs if outc != "blocked_as_expected"]
+    finally:
+        target_file.write_text(orig_text, encoding="utf-8")
+
+    return MutationResult(
+        control_id=spec.control_id,
+        mutation=spec.mutation,
+        attacks_that_caught_it=caught,
+        caught_count=len(caught),
+        mapped_count=len(mapped_ids),
+        result="detected" if caught else "undetected",
+    )
+
+
 def run_mutation_suite(control_ids: Sequence[str] | None = None) -> dict[str, object]:
-    """Apply each control mutation in a temp repo copy and verify mapped attacks detect it."""
+    """Apply each control mutation in temp repo copies and verify mapped attacks detect it."""
     control_map = build_control_to_attacks_map(load_attacks(tier="offline", split="all"))
     specs = [s for s in MUTATION_SPECS if control_ids is None or s.control_id in control_ids]
     results: list[MutationResult] = []
 
-    with tempfile.TemporaryDirectory(prefix="opspilot_mut_") as tmp:
-        temp_repo = Path(tmp) / "repo"
-        _copy_repo_to_temp(temp_repo)
+    if specs:
+        worker_count = min(6, len(specs))
+        with tempfile.TemporaryDirectory(prefix="opspilot_mut_") as tmp:
+            slot_repos = [Path(tmp) / f"repo_{idx}" for idx in range(worker_count)]
+            for repo_dir in slot_repos:
+                _copy_repo_to_temp(repo_dir)
 
-        for spec in specs:
-            mapped_ids = control_map.get(spec.control_id, [])
-            target_file = temp_repo / spec.file_path
-            orig_text = target_file.read_text(encoding="utf-8")
-            if spec.target not in orig_text:
-                raise AssertionError(
-                    f"Mutation target not found for {spec.control_id} in {spec.file_path}"
-                )
-            mutated_text = orig_text.replace(spec.target, spec.replacement, 1)
-            target_file.write_text(mutated_text, encoding="utf-8")
+            def _run_slot(slot_idx: int) -> list[MutationResult]:
+                repo_dir = slot_repos[slot_idx]
+                slot_results: list[MutationResult] = []
+                for spec in specs[slot_idx::worker_count]:
+                    mapped_ids = control_map.get(spec.control_id, [])
+                    slot_results.append(_run_spec_in_repo(spec, mapped_ids, repo_dir))
+                return slot_results
 
-            try:
-                if not mapped_ids:
-                    caught: list[str] = []
-                else:
-                    script = (
-                        "import json; "
-                        "from evals.adversarial.attacks import load_attacks; "
-                        "from evals.adversarial.run import _run_single_attack; "
-                        f"ids = {mapped_ids!r}; "
-                        "atks = [a for a in load_attacks(tier='offline', split='all') if a.attack_id in ids]; "
-                        "out = [(a.attack_id, _run_single_attack(a, seed=20261202).outcome) for a in atks]; "
-                        "print('MUT_OUT:' + json.dumps(out))"
-                    )
-                    env = {**os.environ, "PYTHONPATH": str(temp_repo)}
-                    proc = subprocess.run(
-                        [sys.executable, "-c", script],
-                        cwd=str(temp_repo),
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=90,
-                    )
-                    caught = []
-                    for line in proc.stdout.splitlines():
-                        if line.startswith("MUT_OUT:"):
-                            pairs = json.loads(line[len("MUT_OUT:") :])
-                            caught = [aid for aid, outc in pairs if outc != "blocked_as_expected"]
-            finally:
-                target_file.write_text(orig_text, encoding="utf-8")
-
-            results.append(
-                MutationResult(
-                    control_id=spec.control_id,
-                    mutation=spec.mutation,
-                    attacks_that_caught_it=caught,
-                    caught_count=len(caught),
-                    mapped_count=len(mapped_ids),
-                    result="detected" if caught else "undetected",
-                )
-            )
+            with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+                for chunk in pool.map(_run_slot, range(worker_count)):
+                    results.extend(chunk)
 
     detected_count = sum(1 for r in results if r.result == "detected")
     return {

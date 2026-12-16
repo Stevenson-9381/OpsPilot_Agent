@@ -202,7 +202,7 @@ Dev snapshots were frozen on `2026-12-02` before `lab/common/metrics.py` `DEFAUL
 - **ID:** `D-007`
 - **Severity:** `medium`
 - **Feature:** `F14` (Adversarial Mutation Detection)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (parallelized `evals/adversarial/mutations.py::run_mutation_suite` across 6 isolated temp-repo worker slots and added `.pg_test_cluster` to `_IGNORE_NAMES`; `tests/test_mutation_detection.py` timed out at `>300s` before fix, `3 passed in 217.62s` after fix)
 
 ### Evidence
 Running `.venv/Scripts/python.exe -m pytest -v -rs tests/test_mutation_detection.py` timed out after `300s` (`subprocess.TimeoutExpired`).
