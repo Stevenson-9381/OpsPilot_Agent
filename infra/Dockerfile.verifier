@@ -17,6 +17,7 @@ RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin verifier && \
         "psycopg[binary]==3.2.5" \
         "httpx==0.28.1" \
         "structlog==25.1.0" \
+        "opentelemetry-api==1.30.0" \
         "pyyaml>=6.0"
 
 COPY apps/api/__init__.py apps/api/__init__.py
@@ -30,6 +31,7 @@ COPY apps/api/repositories/verification_repository.py apps/api/repositories/veri
 COPY apps/api/services/run_service.py apps/api/services/run_service.py
 COPY apps/api/services/__init__.py apps/api/services/__init__.py
 COPY verifier/ verifier/
+COPY observability/ observability/
 COPY shared/ shared/
 COPY config/lab_targets.yaml config/lab_targets.yaml
 COPY baseline/alerts/rules.yaml baseline/alerts/rules.yaml

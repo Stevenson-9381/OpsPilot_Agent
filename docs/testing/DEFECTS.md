@@ -326,3 +326,78 @@ Bypassing `if (not probe.ok) and streak >= required:` in `verifier/evaluator.py:
 
 ### Evidence
 `.venv\Scripts\python.exe scripts/check_docs_links.py` reported: `BROKEN_DOC_LINK: docs/EVAL_SUMMARY_README.md: broken link 'docs/EVAL_REPORT.md' -> E:\opspilot\docs\docs\EVAL_REPORT.md`.
+
+---
+
+## D-018 — `tests/test_run_service.py` fails on a clean database (`opened_at` receives `uuid.uuid4()`)
+
+- **ID:** `D-018`
+- **Severity:** `medium`
+- **Feature:** `F4` (Test Isolation / RunService)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `tests/test_run_service.py` against a clean isolated PostgreSQL 18 database (`OPSPILOT_REQUIRE_LIVE=1`) failed `5/5`: `ProgrammingError: (psycopg.errors.CannotCoerce) cannot cast type uuid to timestamp with time zone`. `tests/test_run_service.py:82` sets `opened_at=session.execute(select(IncidentModel.created_at)).scalar() or uuid.uuid4()`, which falls back to `uuid.uuid4()` whenever `app.incidents` is empty.
+
+---
+
+## D-019 — `tests/durability/test_crash_and_duplicates.py` fails `3/3` with `ForeignKeyViolation` (`incidents_tenant_id_fkey`)
+
+- **ID:** `D-019`
+- **Severity:** `medium`
+- **Feature:** `F8` (Durability & Crash Matrix)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `tests/durability/test_crash_and_duplicates.py` against an isolated PostgreSQL 18 database (`OPSPILOT_REQUIRE_LIVE=1`) failed `3/3` (`test_crash_c_wait_at_interrupt_preserves_needs_review`, `test_crash_d_kill_api_before_commit_and_retry`, `test_duplicate_delivery_20_concurrent_requests`): `IntegrityError: (psycopg.errors.ForeignKeyViolation) insert or update on table "incidents" violates foreign key constraint "incidents_tenant_id_fkey"`. `_seed_pg_review_run()` (`tests/durability/test_crash_and_duplicates.py:149-169`) adds `TenantModel`, `UserModel`, and `IncidentModel` in one session without `session.flush()` before `IncidentModel`.
+
+---
+
+## D-020 — `tests/test_broker_checks_and_loop.py` calls `BrokerService(target_reader=...)` (`TypeError`)
+
+- **ID:** `D-020`
+- **Severity:** `medium`
+- **Feature:** `F9` (Execution Broker)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `tests/test_broker_checks_and_loop.py::test_b1_to_b10_refusals_happy_path_and_fail_closed` against PG18 failed at line 434 with `TypeError: BrokerService.__init__() got an unexpected keyword argument 'target_reader'`. (B1–B10, fail-closed, and `Allowed` assertions passed prior to line 434.)
+
+---
+
+## D-021 — `tests/test_broker_dispatch.py` expects event list without `'prechecks_completed'`
+
+- **ID:** `D-021`
+- **Severity:** `low`
+- **Feature:** `F9` (Broker Dispatch)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `tests/test_broker_dispatch.py::test_dispatch_applied_already_applied_precondition_4xx_uncertain_and_crash` against PG18 failed at line 173: `At index 1 diff: 'prechecks_completed' != 'execution_dispatched'` (expected `['execution_claimed', 'execution_dispatched', 'execution_acknowledged']`).
+
+---
+
+## D-022 — `tests/broker_adversarial/test_broker_adversarial.py::test_case2_worker_or_viewer_approval_refused` inserts `'worker'` into `app.users` (`CheckViolation`)
+
+- **ID:** `D-022`
+- **Severity:** `medium`
+- **Feature:** `F9` (Broker Adversarial)
+- **Status:** Open — Diagnosed (no fix applied)
+
+### Evidence
+Running `test_case2_worker_or_viewer_approval_refused` against PG18 failed at `tests/broker_adversarial/test_broker_adversarial.py:221`: `psycopg.errors.CheckViolation: new row for relation "users" violates check constraint "users_role_check"` when seeding `user_role='worker'`.
+
+---
+
+## D-023 — `Dockerfile.broker` and `Dockerfile.verifier` omit `observability/`, causing crash-loop (`ModuleNotFoundError: No module named 'observability'`)
+
+- **ID:** `D-023`
+- **Severity:** `high`
+- **Feature:** `F9` / `F10` / `F11` (Broker & Verifier Containers)
+- **Status:** Fixed on `testing-fixes` (added `COPY observability/ observability/` and `opentelemetry-api==1.30.0` to `infra/Dockerfile.broker` and `infra/Dockerfile.verifier`; `tests/test_dockerfiles_observability.py` failed `2 failed` before fix and passed `2 passed in 0.26s` after fix)
+
+### Evidence
+Starting `broker` and `verifier` in Codespaces failed `test_broker_isolation.py` (`3/3 FAILED: Container ... is restarting`):
+- `docker logs opspilot-broker-1`: `File "/app/broker/main.py", line 39, in <module> -> ModuleNotFoundError: No module named 'observability'`
+- `docker logs opspilot-verifier-1`: `File "/app/verifier/main.py", line 28, in <module> -> ModuleNotFoundError: No module named 'observability'`
+Neither `infra/Dockerfile.broker` nor `infra/Dockerfile.verifier` contains `COPY observability/ observability/`.
