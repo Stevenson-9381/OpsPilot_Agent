@@ -262,7 +262,7 @@ Running `.venv/Scripts/python.exe -m pytest -v -rs tests/test_mutation_detection
 - **ID:** `D-012`
 - **Severity:** `high`
 - **Feature:** `F8` (Approval Service)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (moved `PlanDecisionResponse` to lower-level `apps/api/models/schemas.py` and re-exported from `apps/api/routers/schemas.py`; regression test `tests/test_import_cycles.py` failed `2 failed, 1 passed` before fix, `30 passed` across `test_import_cycles.py`, `test_approval_and_interrupt.py`, and `test_content_attacks.py` after fix)
 
 ### Evidence
 Running `pytest tests/test_approval_service_pg.py -v` alone failed collection (`EXIT:2`): `ImportError: cannot import name 'ApprovalService' from partially initialized module 'apps.api.services.approval_service' (most likely due to a circular import)` via `apps/api/services/approval_service.py:58` -> `apps/api/routers/__init__.py:5` -> `apps/api/routers/plans.py:60`.

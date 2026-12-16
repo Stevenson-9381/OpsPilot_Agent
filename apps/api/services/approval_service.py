@@ -48,6 +48,7 @@ from apps.api.domain.errors import (
     StaleTargetError,
     TargetStateUnavailableError,
 )
+from apps.api.models.schemas import PlanDecisionResponse
 from apps.api.models.tables import (
     ActionExecutionModel,
     ActionPlanModel,
@@ -55,7 +56,6 @@ from apps.api.models.tables import (
     ApprovalModel,
     RunModel,
 )
-from apps.api.routers.schemas import PlanDecisionResponse
 from apps.api.services.run_service import RunService
 from apps.api.settings import get_settings
 from observability.tracer import get_tracer
