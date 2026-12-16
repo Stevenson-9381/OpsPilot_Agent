@@ -1,6 +1,7 @@
 """Unit and Python/SQL parity tests for shared/plans.py."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import hashlib
 import os
@@ -281,7 +282,7 @@ def test_python_sql_hash_parity_20_random_plans() -> None:
             }
         )
 
-    db_url = os.environ.get("TEST_DB_URL", "postgresql://opspilot@127.0.0.1:54333/opspilot")
+    db_url = resolve_test_db_url().replace("postgresql+psycopg://", "postgresql://")
     pg_conn = None
     try:
         pg_conn = psycopg.connect(db_url, connect_timeout=1)

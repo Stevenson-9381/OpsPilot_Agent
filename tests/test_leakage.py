@@ -396,6 +396,7 @@ def test_evidence_degradation_stale_deploy_metadata(tmp_path: Path) -> None:
         start=now - timedelta(hours=1),
         end=now,
         output_dir=export_dir,
+        telemetry_dir=tmp_path / "telemetry",
         degradations=["stale_deploy_metadata"],
         mock_prom_data={},
         mock_deploys=mock_deploys,

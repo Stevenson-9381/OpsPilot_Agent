@@ -14,6 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from apps.api.models.schemas import PlanDecisionResponse as PlanDecisionResponse
 from baseline.alerts.models import AlertEvent
 from shared.plans import sanitize_note
 
@@ -432,22 +433,6 @@ class PlanDecisionRequest(BaseModel):
         if self.decision == "reject" and not self.reason.strip():
             raise ValueError("reason is required when decision is 'reject'")
         return self
-
-
-class PlanDecisionResponse(BaseModel):
-    """Response model for POST /plans/{id}/decisions."""
-
-    plan_id: UUID
-    run_id: UUID
-    approval_id: UUID
-    decision: Literal["approve", "reject"]
-    plan_status: str
-    run_status: str
-    run_version: int
-    action_execution_id: UUID | None = None
-    action_key: str | None = None
-    decided_at: datetime
-    idempotent_replay: bool = False
 
 
 class PlanDecisionReadResponse(BaseModel):

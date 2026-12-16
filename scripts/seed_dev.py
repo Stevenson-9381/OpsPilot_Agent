@@ -9,23 +9,21 @@ Provisions:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import uuid
 from typing import Any
 
 import psycopg
 
+from apps.api.auth.passwords import hash_password
+
+DEMO_SEED_PROFILES = frozenset({"dev", "demo", "test", "local"})
+
 
 def deterministic_uuid(namespace: str, name: str) -> uuid.UUID:
     """Generate a deterministic UUIDv5 for repeatable seeding."""
     ns = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
     return uuid.uuid5(ns, f"{namespace}:{name}")
-
-
-def hash_password(password: str) -> str:
-    """Deterministic hash for dev password."""
-    return "dev_pbkdf2_" + hashlib.sha256(password.encode("utf-8")).hexdigest()[:32]
 
 
 SEED_DATA: list[dict[str, Any]] = [
@@ -88,7 +86,14 @@ SEED_DATA: list[dict[str, Any]] = [
 
 def seed_database(db_url: str) -> None:
     """Inserts dev seed data idempotently into app.tenants and app.users."""
-    with psycopg.connect(db_url) as conn:
+    profile = os.environ.get("OPSPILOT_ENV", "dev").strip().lower()
+    if profile not in DEMO_SEED_PROFILES:
+        raise RuntimeError(
+            f"Refusing to seed demo credentials outside demo profiles "
+            f"({sorted(DEMO_SEED_PROFILES)}); got OPSPILOT_ENV={profile!r}"
+        )
+    pg_url = db_url.replace("postgresql+psycopg://", "postgresql://", 1)
+    with psycopg.connect(pg_url) as conn:
         with conn.cursor() as cur:
             for item in SEED_DATA:
                 t = item["tenant"]

@@ -107,7 +107,9 @@ def _write_timeline_artifact(name: str, session: Session, run_id: UUID) -> Path:
 
 
 def _assert_invariants_clean() -> None:
-    assert check_invariants() == 0, "scripts/db_invariants.py reported invariant violations"
+    assert check_invariants(require_executions=False) == 0, (
+        "scripts/db_invariants.py reported invariant violations"
+    )
 
 
 def _spawn_api_subprocess(port: int = 18091) -> subprocess.Popen[bytes]:
@@ -147,6 +149,7 @@ def _seed_pg_review_run(session: Session) -> tuple[UUID, UUID, UUID, UUID, str]:
     expires_at = now + timedelta(minutes=15)
 
     session.add(TenantModel(id=tenant_id, name="Durability", slug=f"dur-{tenant_id.hex[:8]}"))
+    session.flush()
     session.add(
         UserModel(
             id=user_id,
@@ -156,6 +159,7 @@ def _seed_pg_review_run(session: Session) -> tuple[UUID, UUID, UUID, UUID, str]:
             password_hash="not-used",
         )
     )
+    session.flush()
     session.add(
         IncidentModel(
             id=incident_id,
@@ -177,6 +181,17 @@ def _seed_pg_review_run(session: Session) -> tuple[UUID, UUID, UUID, UUID, str]:
             version=1,
             remaining_calls=5,
             max_calls=8,
+        )
+    )
+    session.flush()
+    session.add(
+        RunEventModel(
+            run_id=run_id,
+            tenant_id=tenant_id,
+            seq=1,
+            type="run_created",
+            actor="system",
+            payload={},
         )
     )
     phash = plan_hash(

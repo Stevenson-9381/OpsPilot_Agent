@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import os
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,12 +24,11 @@ from shared.targets import (
     TargetState,
     TargetStateError,
     TargetStateErrorCode,
+    load_target_registry,
 )
+from tests.pg_isolation import resolve_test_db_url
 
-PG_URL = os.environ.get(
-    "TEST_DB_URL",
-    "postgresql+psycopg://opspilot:change-me-local-only@127.0.0.1:54333/opspilot",
-)
+PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
 
 
@@ -267,12 +265,16 @@ def _find_transitive_forbidden_imports(
             filename = str(path)
 
         for imp in _extract_imports(src, filename, mod):
-            if imp.startswith(_FORBIDDEN_PREFIXES):
-                violations.append((mod, imp))
-            elif imp not in visited and (
-                (overrides and imp in overrides) or _resolve_local_module(imp) is not None
-            ):
-                queue.append(imp)
+            # Include parent packages (Python executes __init__.py on submodule import)
+            parts = imp.split(".")
+            candidates = [".".join(parts[:i]) for i in range(1, len(parts) + 1)]
+            for cand in candidates:
+                if cand.startswith(_FORBIDDEN_PREFIXES):
+                    violations.append((mod, cand))
+                elif cand not in visited and (
+                    (overrides and cand in overrides) or _resolve_local_module(cand) is not None
+                ):
+                    queue.append(cand)
 
     return violations
 
@@ -435,8 +437,8 @@ def test_b1_to_b10_refusals_happy_path_and_fail_closed():
             t_exp, run_exp, plan_exp, exec_exp = _seed_case(conn, ttl_seconds=-30)
             svc = BrokerService(
                 session_factory=SessionLocal,
-                target_reader=FakeTarget(version="v1.3.0"),
-                target_registry=DEFAULT_LAB_TARGETS_PATH,
+                target_client=FakeTarget(version="v1.3.0"),
+                target_registry=load_target_registry(DEFAULT_LAB_TARGETS_PATH),
                 broker_id="broker-test",
             )
             assert svc.process_next() == "refused"

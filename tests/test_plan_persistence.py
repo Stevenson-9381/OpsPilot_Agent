@@ -1,6 +1,7 @@
 """Tests for PlanRepository persistence, atomicity, expiry, API routes, and SQL triggers."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_db_url
 
 import json
 import os
@@ -480,12 +481,12 @@ def test_api_get_plan_roles_tenant_isolation_and_no_mutation_routes() -> None:
 
 
 def test_db_immutability_trigger_rejects_direct_sql_update() -> None:
-    """Runs against live Postgres when TEST_DB_URL / 127.0.0.1:54333 is reachable."""
-    db_url = os.environ.get("TEST_DB_URL", "postgresql://opspilot@127.0.0.1:54333/opspilot")
+    """Runs against live Postgres when TEST_DB_URL / TEST_DB_URL / DATABASE_URL is reachable."""
+    db_url = resolve_test_db_url().replace("postgresql+psycopg://", "postgresql://")
     try:
         conn = psycopg.connect(db_url, connect_timeout=1, autocommit=True)
     except psycopg.Error:
-        pytest.skip("PostgreSQL test DB not reachable on 127.0.0.1:54333")
+        pytest.skip("PostgreSQL test DB not reachable on TEST_DB_URL / DATABASE_URL")
         return
 
     try:

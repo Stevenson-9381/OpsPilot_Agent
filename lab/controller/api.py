@@ -59,9 +59,13 @@ def create_controller_app(
         c_expected = ctrl_settings.controller_token.get_secret_value()
         h_expected = ctrl_settings.harness_token.get_secret_value()
 
-        if token and (
-            secrets.compare_digest(token, c_expected)
-            or secrets.compare_digest(token, h_expected)
+        if (
+            token
+            and token.strip()
+            and (
+                (c_expected.strip() and secrets.compare_digest(token, c_expected))
+                or (h_expected.strip() and secrets.compare_digest(token, h_expected))
+            )
         ):
             return token
 
@@ -74,7 +78,7 @@ def create_controller_app(
         """Strictly requires HARNESS_TOKEN. Controllers/agents are rejected."""
         token = _extract_token(request)
         h_expected = ctrl_settings.harness_token.get_secret_value()
-        if token and secrets.compare_digest(token, h_expected):
+        if token and token.strip() and h_expected.strip() and secrets.compare_digest(token, h_expected):
             return token
 
         raise HTTPException(

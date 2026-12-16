@@ -1,0 +1,56 @@
+name: Image Import Smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 2 * * *"
+
+jobs:
+  image-smoke:
+    name: Build and import-smoke (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: worker
+            dockerfile: infra/Dockerfile.worker
+            cmd: uv run python -c "import agent.worker"
+          - name: broker
+            dockerfile: infra/Dockerfile.broker
+            cmd: python -c "import broker.main"
+          - name: verifier
+            dockerfile: infra/Dockerfile.verifier
+            cmd: python -c "import verifier.main"
+          - name: inventory
+            dockerfile: infra/Dockerfile.lab
+            cmd: uv run python -c "import lab.services.inventory.main"
+          - name: orders
+            dockerfile: infra/Dockerfile.lab
+            cmd: uv run python -c "import lab.services.orders.main"
+          - name: gateway
+            dockerfile: infra/Dockerfile.lab
+            cmd: uv run python -c "import lab.services.gateway.main"
+          - name: controller
+            dockerfile: infra/Dockerfile.lab
+            cmd: uv run python -c "import lab.controller.main"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image with GHA layer cache
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          tags: opspilot-smoke-${{ matrix.name }}:ci
+          load: true
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Run entrypoint import smoke
+        run: docker run --rm opspilot-smoke-${{ matrix.name }}:ci ${{ matrix.cmd }}

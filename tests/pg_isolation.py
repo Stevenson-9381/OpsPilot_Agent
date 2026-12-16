@@ -2,11 +2,33 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from urllib.parse import urlparse, urlunparse
 
 import psycopg
+
+DEFAULT_TEST_DB_URL = "postgresql+psycopg://opspilot:opspilot_dev_password@127.0.0.1:5432/opspilot"
+DEFAULT_TEST_LAB_DB_URL = "postgresql://lab_admin:lab-postgres-local-pw@127.0.0.1:5432/lab"
+
+
+def resolve_test_db_url() -> str:
+    """Resolve test database URL from TEST_DB_URL, then DATABASE_URL, then standard 5432 default."""
+    return (
+        os.environ.get("TEST_DB_URL", "").strip()
+        or os.environ.get("DATABASE_URL", "").strip()
+        or DEFAULT_TEST_DB_URL
+    )
+
+
+def resolve_test_lab_db_url() -> str:
+    """Resolve lab test database URL from TEST_LAB_DB_URL, then LAB_DATABASE_URL, then 5432 default."""
+    return (
+        os.environ.get("TEST_LAB_DB_URL", "").strip()
+        or os.environ.get("LAB_DATABASE_URL", "").strip()
+        or DEFAULT_TEST_LAB_DB_URL
+    )
 
 
 def create_isolated_db(base_psycopg_url: str, *, prefix: str = "opspilot_test") -> tuple[str, str]:
@@ -23,6 +45,11 @@ def create_isolated_db(base_psycopg_url: str, *, prefix: str = "opspilot_test") 
                 (template_db,),
             )
             cur.execute(f'CREATE DATABASE "{iso_db}" TEMPLATE "{template_db}"')
+            cur.execute(f"ALTER DATABASE \"{iso_db}\" SET statement_timeout = '30s'")
+            cur.execute(f"ALTER DATABASE \"{iso_db}\" SET lock_timeout = '10s'")
+            cur.execute(
+                f"ALTER DATABASE \"{iso_db}\" SET idle_in_transaction_session_timeout = '60s'"
+            )
     iso_psycopg_url = urlunparse(parsed._replace(path=f"/{iso_db}"))
     iso_sa_url = iso_psycopg_url.replace("postgresql://", "postgresql+psycopg://", 1)
     # Clear any rows copied from the shared template DB so each module starts clean.

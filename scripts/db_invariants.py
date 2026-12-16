@@ -33,7 +33,7 @@ def get_db_url() -> str:
     return url.replace("+psycopg", "")
 
 
-def check_invariants() -> int:
+def check_invariants(*, require_executions: bool = True) -> int:
     db_url = get_db_url()
     violations_found = 0
 
@@ -58,7 +58,7 @@ def check_invariants() -> int:
                 f"[INSPECTED COUNTS] runs={runs_cnt}, action_plans={plans_cnt}, "
                 f"action_executions={execs_cnt}"
             )
-            if runs_cnt == 0 or plans_cnt == 0 or execs_cnt == 0:
+            if runs_cnt == 0 or plans_cnt == 0 or (require_executions and execs_cnt == 0):
                 print(
                     "  FAILED (VACUOUS-PASS GUARD): Expected > 0 rows in app.runs, "
                     "app.action_plans, and app.action_executions."

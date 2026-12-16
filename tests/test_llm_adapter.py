@@ -392,3 +392,271 @@ def test_gemini_live_smoke() -> None:
     assert result.parsed.service
     assert result.parsed.root_cause
     assert 0.0 <= result.parsed.confidence <= 1.0
+
+
+# 4. D-001 Schema Sanitizer, AST Coverage & 400 Non-Retry Tests
+
+
+def _discover_codebase_response_schemas() -> tuple[dict[str, Any], list[str]]:
+    """AST-scan product packages for every generate_structured(..., response_schema=...) call."""
+    import ast
+    import importlib
+    import pathlib
+
+    from agent.graph.nodes.propose import ProposalDecision
+    from agent.graph.steps import AgentStep, ConcludeStep, ConcludeStepV2, FlatAgentStepV2
+    from baseline.b2_llm_no_tools import B2LLMResponse
+    from evals.graders.models import Diagnosis
+
+    known_symbols: dict[str, Any] = {
+        "AgentStep": AgentStep,
+        "ConcludeStep": ConcludeStep,
+        "FlatAgentStepV2": FlatAgentStepV2,
+        "ConcludeStepV2": ConcludeStepV2,
+        "ProposalDecision": ProposalDecision,
+        "B2LLMResponse": B2LLMResponse,
+        "Diagnosis": Diagnosis,
+    }
+    discovered: dict[str, Any] = {"Diagnosis": Diagnosis}
+    unresolved: list[str] = []
+
+    for pkg in ("agent", "baseline", "evals", "apps", "shared"):
+        root = pathlib.Path(pkg)
+        if not root.exists():
+            continue
+        for py_file in sorted(root.rglob("*.py")):
+            src = py_file.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(src)
+            # Track local conditional assignments like: response_schema = X if cond else Y
+            local_assigns: dict[str, list[str]] = {}
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    val = node.value
+                    for tgt in targets:
+                        if isinstance(tgt, ast.Name) and tgt.id == "response_schema" and val is not None:
+                            if isinstance(val, ast.IfExp):
+                                names = [
+                                    n.id
+                                    for n in (val.body, val.orelse)
+                                    if isinstance(n, ast.Name)
+                                ]
+                                local_assigns.setdefault("response_schema", []).extend(names)
+                            elif isinstance(val, ast.Name):
+                                local_assigns.setdefault("response_schema", []).append(
+                                    val.id
+                                )
+                elif isinstance(node, ast.Call):
+                    func_name = ""
+                    if isinstance(node.func, ast.Attribute):
+                        func_name = node.func.attr
+                    elif isinstance(node.func, ast.Name):
+                        func_name = node.func.id
+                    if func_name != "generate_structured":
+                        continue
+                    for kw in node.keywords:
+                        if kw.arg != "response_schema":
+                            continue
+                        # Ignore wrapper pass-throughs like `self._inner.generate_structured(..., response_schema)`
+                        if isinstance(kw.value, ast.Name):
+                            sym = kw.value.id
+                            if sym == "response_schema":
+                                # Skip pure pass-through wrappers (e.g. evals/runner.py)
+                                if not local_assigns.get("response_schema"):
+                                    continue
+                                for cand in local_assigns["response_schema"]:
+                                    if cand in known_symbols:
+                                        discovered[cand] = known_symbols[cand]
+                                    else:
+                                        unresolved.append(f"{py_file.as_posix()}:{kw.lineno}:{cand}")
+                            elif sym in known_symbols:
+                                discovered[sym] = known_symbols[sym]
+                            else:
+                                # Try importing directly from the file's module
+                                mod_name = ".".join(py_file.with_suffix("").parts)
+                                try:
+                                    mod = importlib.import_module(mod_name)
+                                    discovered[sym] = getattr(mod, sym)
+                                except Exception:
+                                    unresolved.append(f"{py_file.as_posix()}:{kw.lineno}:{sym}")
+                        else:
+                            unresolved.append(
+                                f"{py_file.as_posix()}:{kw.lineno}:{ast.unparse(kw.value)}"
+                            )
+    return discovered, unresolved
+
+
+def _collect_schema_keys(obj: Any, found: set[str] | None = None) -> set[str]:
+    if found is None:
+        found = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            found.add(k)
+            if k == "properties" and isinstance(v, dict):
+                for prop_val in v.values():
+                    _collect_schema_keys(prop_val, found)
+            else:
+                _collect_schema_keys(v, found)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_schema_keys(item, found)
+    return found
+
+
+def test_all_discovered_response_schemas_sanitize_to_mldev_allowlist() -> None:
+    from google.genai import _transformers
+
+    from agent.llm.gemini import ALLOWED_GEMINI_SCHEMA_KEYWORDS, build_gemini_response_schema
+
+    discovered, unresolved = _discover_codebase_response_schemas()
+    assert not unresolved, f"Uncovered response_schema usages found in codebase: {unresolved}"
+    assert len(discovered) >= 7
+
+    class _DummyMLDevClient:
+        vertexai = False
+
+    forbidden = {"additionalProperties", "additional_properties", "$defs", "$ref", "default", "oneOf", "const", "$schema"}
+    for name, schema_type in discovered.items():
+        sanitized = build_gemini_response_schema(schema_type)
+        keys = _collect_schema_keys(sanitized)
+        disallowed = keys - ALLOWED_GEMINI_SCHEMA_KEYWORDS
+        assert not disallowed, f"{name} contains non-allowlisted keys: {disallowed}"
+        assert not (keys & forbidden), f"{name} contains forbidden keys: {keys & forbidden}"
+        # Verify google-genai SDK t_schema accepts it without error in mldev mode
+        sdk_schema = _transformers.t_schema(_DummyMLDevClient(), sanitized)
+        assert sdk_schema is not None
+
+
+def test_gemini_client_400_invalid_argument_not_retried_and_typed_schema_rejected() -> None:
+    from google.genai import errors as genai_errors
+
+    client = GeminiClient(
+        api_key=SecretStr("fake-key"),
+        model_name="gemini-2.0-flash",
+        max_retries=3,
+        initial_backoff_s=0.01,
+    )
+    api_err = genai_errors.APIError(
+        code=400,
+        response_json={"error": {"code": 400, "message": "Invalid schema", "status": "INVALID_ARGUMENT"}},
+    )
+    with patch.object(client._client.models, "generate_content", side_effect=api_err) as mock_gen:
+        result = client.generate_structured(
+            messages=[Message(role="user", content="test")],
+            response_schema=IncidentDiagnosis,
+        )
+
+    assert mock_gen.call_count == 1
+    assert result.attempts == 1
+    assert not result.is_success
+    assert result.error is not None
+    assert result.error.error_type == "schema_rejected"
+    assert "400" in result.error.message or "INVALID_ARGUMENT" in result.error.message
+
+
+def test_sanitized_schema_round_trip_and_strict_extra_forbid() -> None:
+    import json
+
+    from pydantic import ValidationError
+
+    from agent.graph.nodes.propose import ProposalDecision
+    from agent.graph.steps import FlatAgentStepV2
+    from agent.llm.gemini import build_gemini_response_schema
+    from baseline.b2_llm_no_tools import B2LLMResponse
+    from evals.graders.models import Diagnosis
+
+    # 1. Good payloads validate cleanly through GeminiClient._parse_structured_response
+    samples: list[tuple[type[BaseModel], dict[str, Any]]] = [
+        (
+            FlatAgentStepV2,
+            {
+                "step": "call_tool",
+                "tool": "get_metrics",
+                "args": {"service": "orders"},
+                "tests_hypothesis_id": "hyp_01",
+                "expected_if_true": "pool_in_use > 8",
+                "expected_if_false": "pool_in_use <= 2",
+                "reason": "Check DB pool saturation on orders",
+            },
+        ),
+        (
+            ProposalDecision,
+            {
+                "decision": "propose",
+                "action": "rollback_service",
+                "service": "orders",
+                "expected_version": "v1.3.0",
+                "rationale_evidence_ids": ["ev_01"],
+                "note": "Rollback orders",
+            },
+        ),
+        (
+            B2LLMResponse,
+            {
+                "diagnosis": {
+                    "root_cause_service": "orders",
+                    "root_cause_category": "bad_deploy",
+                    "mechanism": "connection_pool_exhaustion",
+                    "evidence_ids": ["ev_01"],
+                    "confidence": 0.85,
+                },
+                "action": {"action": "rollback_service", "service": "orders"},
+                "confidence": 0.85,
+                "uncertainty_note": "Orders error rate spiked after v1.3.0",
+            },
+        ),
+        (
+            Diagnosis,
+            {
+                "root_cause_service": "orders",
+                "root_cause_category": "bad_deploy",
+                "mechanism": "connection_pool_exhaustion",
+                "evidence_ids": ["ev_01"],
+                "confidence": 0.9,
+            },
+        ),
+    ]
+
+    client = GeminiClient(api_key=SecretStr("fake-key"), model_name="gemini-2.0-flash")
+    for cls, payload in samples:
+        sanitized = build_gemini_response_schema(cls)
+        assert sanitized.get("type", "").lower() == "object"
+        mock_resp = MockGenerateContentResponse(text=json.dumps(payload), parsed=None)
+        with patch.object(client._client.models, "generate_content", return_value=mock_resp):
+            res = client.generate_structured(
+                messages=[Message(role="user", content="test")],
+                response_schema=cls,
+            )
+        assert res.is_success, f"{cls.__name__} failed round-trip: {res.error}"
+        # Strict Pydantic extra="forbid" must still reject unexpected keys on response
+        bad_payload = {**payload, "unexpected_extra_field": "evil"}
+        with pytest.raises(ValidationError):
+            cls.model_validate_json(json.dumps(bad_payload))
+
+
+@pytest.mark.live
+def test_gemini_schema_compatibility_live_smoke() -> None:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key == "replace-with-your-api-key":
+        pytest.skip("GEMINI_API_KEY is not set or is a placeholder")
+
+    discovered, unresolved = _discover_codebase_response_schemas()
+    assert not unresolved
+    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    client = GeminiClient(api_key=SecretStr(api_key), model_name=model_name, max_retries=0)
+
+    for name, schema_type in discovered.items():
+        res = client.generate_structured(
+            messages=[
+                Message(
+                    role="user",
+                    content=f"Return one minimal valid JSON object matching schema {name}.",
+                )
+            ],
+            response_schema=schema_type,
+            max_output_tokens=64,
+            timeout_s=30.0,
+        )
+        assert res.error is None or res.error.error_type != "schema_rejected", (
+            f"Schema {name} rejected by Gemini API: {res.error}"
+        )

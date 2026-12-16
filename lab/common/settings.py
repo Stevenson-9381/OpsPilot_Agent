@@ -1,6 +1,8 @@
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from shared.settings_validators import require_non_blank_secret
 
 
 class LabSettings(BaseSettings):
@@ -55,3 +57,8 @@ class LabSettings(BaseSettings):
     lab_test_hooks_enabled: bool = Field(
         default=False, validation_alias="LAB_TEST_HOOKS_ENABLED"
     )
+
+    @field_validator("lab_admin_token")
+    @classmethod
+    def _validate_lab_admin_token(cls, value: SecretStr) -> SecretStr:
+        return require_non_blank_secret(value)

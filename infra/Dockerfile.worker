@@ -23,6 +23,10 @@ COPY baseline/ baseline/
 COPY evals/ evals/
 COPY tools/ tools/
 COPY shared/ shared/
+COPY observability/ observability/
+COPY lab/__init__.py lab/
+COPY lab/controller_lib/ lab/controller_lib/
+COPY lab/controller/ lab/controller/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 

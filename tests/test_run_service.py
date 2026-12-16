@@ -14,9 +14,10 @@ import concurrent.futures
 import os
 import threading
 import uuid
+from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from apps.api.domain.context import TenantContext
@@ -79,7 +80,7 @@ def create_test_incident_and_run(
             service="orders",
             severity="HIGH",
             alert_payload={"alert": "latency_high"},
-            opened_at=session.execute(select(IncidentModel.created_at)).scalar() or uuid.uuid4(),
+            opened_at=datetime.now(timezone.utc),
             status_summary="open",
         )
         session.add(inc)
@@ -139,8 +140,8 @@ def test_concurrent_transitions_optimistic_locking(session_factory, tenant_conte
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
         f1 = executor.submit(attempt_transition, "worker-1")
         f2 = executor.submit(attempt_transition, "worker-2")
-        f1.result()
-        f2.result()
+        f1.result(timeout=30)
+        f2.result(timeout=30)
 
     assert success_count == 1, f"Expected exactly 1 success, got {success_count}"
     assert conflict_count == 1, f"Expected exactly 1 conflict, got {conflict_count}"
@@ -178,7 +179,7 @@ def test_monotonic_gap_free_event_seq_under_concurrency(session_factory, tenant_
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=total_events) as executor:
         futures = [executor.submit(append_event, i) for i in range(total_events)]
-        seqs = [f.result() for f in futures]
+        seqs = [f.result(timeout=30) for f in futures]
 
     assert len(seqs) == total_events
     # Check that sequence numbers are exactly 1 .. total_events with no duplicates or gaps
@@ -253,7 +254,7 @@ def test_decrement_calls_never_goes_negative_under_50_concurrent_calls(
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrent_requests) as executor:
         futures = [executor.submit(call_tool, i) for i in range(concurrent_requests)]
         for f in futures:
-            f.result()
+            f.result(timeout=30)
 
     assert success_count == initial_budget, (
         f"Expected exactly {initial_budget} successful decrements, got {success_count}"

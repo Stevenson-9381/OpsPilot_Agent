@@ -1,6 +1,7 @@
 """Tests for target-side compare-and-set, deduplication, atomicity, and isolation (Feature 9)."""
 
 from __future__ import annotations
+from tests.pg_isolation import resolve_test_lab_db_url
 
 import io
 import logging
@@ -27,10 +28,7 @@ from lab.common import (
 )
 from lab.seed.init_db import apply_schema, setup_roles
 
-PG_URL = os.environ.get(
-    "TEST_LAB_DB_URL",
-    "postgresql://opspilot@127.0.0.1:54333/lab",
-)
+PG_URL = resolve_test_lab_db_url()
 
 
 def _lab_pg_available() -> bool:

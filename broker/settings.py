@@ -6,9 +6,10 @@ import os
 import socket
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from shared.settings_validators import require_non_blank_secret
 from shared.targets import DEFAULT_LAB_TARGETS_PATH
 
 
@@ -53,3 +54,8 @@ class BrokerSettings(BaseSettings):
         default_factory=lambda: f"broker-{socket.gethostname()}-{os.getpid()}",
         validation_alias="BROKER_ID",
     )
+
+    @field_validator("database_url", "lab_admin_token")
+    @classmethod
+    def _validate_required_secrets(cls, value: SecretStr) -> SecretStr:
+        return require_non_blank_secret(value)

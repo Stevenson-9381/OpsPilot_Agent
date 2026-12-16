@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:17.4-alpine
+        image: postgres:19.0-bookworm
         env:
           POSTGRES_USER: opspilot
           POSTGRES_PASSWORD: opspilot_dev_password

@@ -166,7 +166,7 @@ def _check_transitive_imports(
     entry_dir: Path,
     forbidden_prefixes: tuple[str, ...],
 ) -> None:
-    local_roots = ("verifier", "broker", "shared", "apps", "tools", "lab", "evals", "badpkg")
+    local_roots = ("verifier", "broker", "shared", "apps", "tools", "lab", "evals", "observability", "badpkg")
 
     def _resolve_module(mod: str) -> Path | None:
         parts = mod.split(".")
@@ -197,9 +197,11 @@ def _check_transitive_imports(
                 if mod.startswith(forbidden_prefixes):
                     raise AssertionError(f"{py_file} transitively imports forbidden module {mod}")
                 if mod.startswith(local_roots):
-                    resolved = _resolve_module(mod)
-                    if resolved is not None and resolved not in visited:
-                        queue.append(resolved)
+                    parts = mod.split(".")
+                    for i in range(1, len(parts) + 1):
+                        resolved = _resolve_module(".".join(parts[:i]))
+                        if resolved is not None and resolved not in visited:
+                            queue.append(resolved)
 
 
 def test_verifier_import_isolation():

@@ -25,13 +25,13 @@ from observability import (
     LLMCallRecord,
     NoopTracer,
     PostgresTracer,
-    TracedLLMClient,
     create_tracer_from_env,
     derive_trace_id,
     format_trace_id,
     reset_tracer,
     set_tracer,
 )
+from observability.llm_wrapper import TracedLLMClient
 from tests.test_investigator_loop_deterministic import build_test_snapshot_environment
 from tools.common.sanitize import redact
 from tools.read.backends.snapshot import SnapshotBackend

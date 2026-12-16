@@ -25,5 +25,6 @@ RUN uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requiremen
 # Layer 2: Copy application and lab source code
 COPY lab/ lab/
 COPY apps/ apps/
+COPY shared/ shared/
 
 EXPOSE 8000

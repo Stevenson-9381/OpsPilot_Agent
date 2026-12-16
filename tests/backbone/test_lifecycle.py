@@ -65,12 +65,10 @@ from apps.api.models.tables import (
 from apps.api.repositories.run_repository import RunRepository
 from apps.api.routers.runs import runs_rate_limiter
 from apps.api.services.run_service import RunService
+from tests.pg_isolation import resolve_test_db_url
 from tools.common.evidence_store import compute_content_hash
 
-DB_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql+psycopg://opspilot:opspilot_dev_pass@127.0.0.1:54333/opspilot",
-)
+DB_URL = resolve_test_db_url().replace("postgresql://", "postgresql+psycopg://", 1)
 
 
 @pytest.fixture(scope="module")
@@ -850,8 +848,9 @@ def test_negative_concurrent_double_transition(session_factory, test_setup):
     t2 = threading.Thread(target=attempt_transition, args=(2,))
     t1.start()
     t2.start()
-    t1.join()
-    t2.join()
+    t1.join(timeout=30)
+    t2.join(timeout=30)
+    assert not t1.is_alive() and not t2.is_alive(), "Concurrent transition threads timed out"
 
     assert successes == 1, f"Expected exactly 1 success, got {successes}"
     assert conflicts == 1, f"Expected exactly 1 conflict, got {conflicts}"
@@ -1053,8 +1052,8 @@ def test_load_200_concurrent_runs(session_factory, test_setup):
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=20) as executor:
             futures = [executor.submit(create_run, i) for i in range(num_runs)]
-            for f in concurrent.futures.as_completed(futures):
-                f.result()
+            for f in concurrent.futures.as_completed(futures, timeout=60):
+                f.result(timeout=60)
     finally:
         app.dependency_overrides.clear()
         runs_rate_limiter.max_attempts = orig_limit
