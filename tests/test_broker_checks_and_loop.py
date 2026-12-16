@@ -1,10 +1,8 @@
 """Tests for broker/settings.py, broker/checks.py (B1-B10), broker/main.py, and import/dep isolation."""
 
 from __future__ import annotations
-from tests.pg_isolation import resolve_test_db_url
 
 import ast
-import os
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,7 +24,9 @@ from shared.targets import (
     TargetState,
     TargetStateError,
     TargetStateErrorCode,
+    load_target_registry,
 )
+from tests.pg_isolation import resolve_test_db_url
 
 PG_URL = resolve_test_db_url()
 PSYCOPG_URL = PG_URL.replace("postgresql+psycopg://", "postgresql://")
@@ -433,8 +433,8 @@ def test_b1_to_b10_refusals_happy_path_and_fail_closed():
             t_exp, run_exp, plan_exp, exec_exp = _seed_case(conn, ttl_seconds=-30)
             svc = BrokerService(
                 session_factory=SessionLocal,
-                target_reader=FakeTarget(version="v1.3.0"),
-                target_registry=DEFAULT_LAB_TARGETS_PATH,
+                target_client=FakeTarget(version="v1.3.0"),
+                target_registry=load_target_registry(DEFAULT_LAB_TARGETS_PATH),
                 broker_id="broker-test",
             )
             assert svc.process_next() == "refused"
