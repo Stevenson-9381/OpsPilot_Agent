@@ -257,4 +257,4 @@ test-mutation:
 
 security-report:
 	uv run python scripts/verify_security_claims.py
-	uv run python scripts/check_container_hygiene.py || true
+	uv run python scripts/check_container_hygiene.py

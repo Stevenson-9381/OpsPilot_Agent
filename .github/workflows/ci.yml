@@ -294,4 +294,4 @@ jobs:
           uv run pytest -v tests/test_adversarial_harness.py tests/test_access_control_matrix.py tests/test_approval_chain_attacks.py
           uv run python -m evals.adversarial.run --tier offline --split dev
           uv run python -c "from evals.adversarial.controls import validate_control_coverage; from evals.adversarial.attacks import load_attacks; assert validate_control_coverage(load_attacks(tier='offline', split='all')) == []"
-          uv run python scripts/check_container_hygiene.py || true
+          uv run python scripts/check_container_hygiene.py

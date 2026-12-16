@@ -18,11 +18,33 @@ _SECRET_ENV_PAT = re.compile(
 )
 
 
+def _load_allowlist(repo_root: Path) -> dict[tuple[str, str], dict[str, str]]:
+    """Load allowlisted (file, service) -> {violation: reason} entries with non-empty reasons."""
+    path = repo_root / "infra" / "container_hygiene_allowlist.yml"
+    if not path.exists():
+        return {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    mapping: dict[tuple[str, str], dict[str, str]] = {}
+    for entry in raw.get("allowlist") or []:
+        if not isinstance(entry, dict):
+            continue
+        reason = str(entry.get("reason") or "").strip()
+        if not reason:
+            continue
+        key = (str(entry.get("file") or ""), str(entry.get("service") or ""))
+        bucket = mapping.setdefault(key, {})
+        for v in entry.get("violations") or []:
+            bucket[str(v)] = reason
+    return mapping
+
+
 def audit_compose_files() -> dict[str, Any]:
     """Audit every service across infra/docker-compose*.yml and return structured results."""
     compose_files = sorted((REPO_ROOT / "infra").glob("docker-compose*.yml"))
+    allowlist = _load_allowlist(REPO_ROOT)
     rows: list[dict[str, Any]] = []
     total_violations = 0
+    total_allowlisted = 0
 
     for cf in compose_files:
         data = yaml.safe_load(cf.read_text(encoding="utf-8")) or {}
@@ -80,7 +102,12 @@ def audit_compose_files() -> dict[str, Any]:
             if hardcoded_secrets:
                 violations.append(f"hardcoded_secret_env:{','.join(hardcoded_secrets)}")
 
-            total_violations += len(violations)
+            allowed_for_svc = allowlist.get((cf.name, svc_name), {})
+            unallowlisted = [v for v in violations if v not in allowed_for_svc]
+            allowlisted = [v for v in violations if v in allowed_for_svc]
+
+            total_violations += len(unallowlisted)
+            total_allowlisted += len(allowlisted)
             rows.append(
                 {
                     "file": cf.name,
@@ -94,7 +121,8 @@ def audit_compose_files() -> dict[str, Any]:
                     "no_host_net": not is_host_net,
                     "mem_limit": has_mem_limit,
                     "no_hardcoded_secrets": len(hardcoded_secrets) == 0,
-                    "violations": violations,
+                    "violations": unallowlisted,
+                    "allowlisted_violations": allowlisted,
                 }
             )
 
@@ -102,6 +130,7 @@ def audit_compose_files() -> dict[str, Any]:
         "compose_files_checked": len(compose_files),
         "services_checked": len(rows),
         "total_violations": total_violations,
+        "allowlisted_violations": total_allowlisted,
         "rows": rows,
     }
 

@@ -1,0 +1,108 @@
+# Explicit container hygiene allowlist with written justifications (D-003).
+# Critical/high violations (docker_sock_mounted, privileged_true, host_network,
+# hardcoded_secret_env) must NEVER be allowlisted here.
+allowlist:
+  - file: docker-compose.yml
+    service: postgres
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Upstream postgres:19.0-bookworm entrypoint requires root/chown and writable /var/lib/postgresql/data for initdb.
+  - file: docker-compose.yml
+    service: redis
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Upstream redis entrypoint uses gosu/setuid and writes RDB/AOF state to /data.
+  - file: docker-compose.yml
+    service: worker
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Core worker dev/test Compose service uses default Python image user and writable /tmp/caches until hardened image migration.
+  - file: docker-compose.lab.yml
+    service: controller
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Isolated lab controller writes SQLite vault.db and scenario artifacts in container filesystem.
+  - file: docker-compose.lab.yml
+    service: gateway
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Isolated lab microservice writes telemetry JSONL logs to local volume without dedicated UID mapping yet.
+  - file: docker-compose.lab.yml
+    service: orders
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Isolated lab microservice writes telemetry JSONL logs to local volume without dedicated UID mapping yet.
+  - file: docker-compose.lab.yml
+    service: inventory
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Isolated lab microservice writes telemetry JSONL logs to local volume without dedicated UID mapping yet.
+  - file: docker-compose.lab.yml
+    service: load-generator
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Isolated lab traffic generator in dev/test lab Compose without dedicated non-root UID mapping yet.
+  - file: docker-compose.lab.yml
+    service: lab-postgres
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Upstream postgres:19.0-bookworm entrypoint requires root/chown and writable PGDATA for lab database init.
+  - file: docker-compose.lab.yml
+    service: lab-redis
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Upstream redis entrypoint uses gosu/setuid and writes /data.
+  - file: docker-compose.lab.yml
+    service: prometheus
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Prometheus TSDB writes chunks and WAL to /prometheus in lab Compose.
+  - file: docker-compose.lab.yml
+    service: grafana
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: Grafana writes SQLite/plugin state to /var/lib/grafana in lab Compose.
+  - file: docker-compose.lab.yml
+    service: otel-collector
+    violations:
+      - missing_non_root_user
+      - missing_read_only
+      - missing_cap_drop_all
+      - missing_no_new_privileges
+    reason: OpenTelemetry collector upstream image in lab Compose without custom UID/cap_drop profile yet.

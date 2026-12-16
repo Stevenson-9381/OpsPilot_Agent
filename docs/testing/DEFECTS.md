@@ -100,7 +100,7 @@ Legacy Feature 0/4 placeholder test was unconditionally skipped instead of being
 - **ID:** `D-003`
 - **Severity:** `high`
 - **Feature:** `F14` (Security Hygiene & Infra)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (fixed `grafana` `GF_SECURITY_ADMIN_PASSWORD` hardcoded env var in `infra/docker-compose.lab.yml`, added `infra/container_hygiene_allowlist.yml` with written per-service reasons for the 52 upstream/lab hardening exceptions, updated `scripts/check_container_hygiene.py` to enforce the allowlist and fail on any new finding, removed `|| true` from `Makefile` and `.github/workflows/ci.yml`; `tests/test_container_hygiene.py` failed `2 failed, 1 passed` before fix and passed `3 passed in 0.20s` after fix)
 
 ### Steps to Reproduce
 1. Run `.venv\Scripts\python.exe scripts/check_container_hygiene.py`.
