@@ -401,3 +401,110 @@ Starting `broker` and `verifier` in Codespaces failed `test_broker_isolation.py`
 - `docker logs opspilot-broker-1`: `File "/app/broker/main.py", line 39, in <module> -> ModuleNotFoundError: No module named 'observability'`
 - `docker logs opspilot-verifier-1`: `File "/app/verifier/main.py", line 28, in <module> -> ModuleNotFoundError: No module named 'observability'`
 Neither `infra/Dockerfile.broker` nor `infra/Dockerfile.verifier` contains `COPY observability/ observability/`.
+
+---
+
+## D-024 — `infra/Dockerfile.lab` omits `shared/`, causing lab containers (`inventory`, `orders`, `gateway`, `controller`) to crash-loop with `ModuleNotFoundError: No module named 'shared'`
+
+- **ID:** `D-024`
+- **Severity:** `high`
+- **Feature:** `F1` / `F11` (Lab Containers / `make demo-lab`)
+- **Status:** Fixed on `testing-fixes` (commit `cc9ac26`; added `COPY shared/ shared/` & missing transitive packages across `Dockerfile.lab`, `Dockerfile.lab-base`, `Dockerfile.broker`, `Dockerfile.verifier`, `Dockerfile.worker`; regression `tests/test_dockerfile_imports.py` failed `1 failed` before fix -> `1 passed in 2.87s` after fix)
+- **Steps to Reproduce:**
+  1. On branch `testing-fixes` (`2d1ffe4`), run `make demo-lab` in Codespaces.
+  2. `docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.lab.yml -f infra/docker-compose.broker.yml --profile core --profile lab --profile broker up -d`
+- **Expected:** `opspilot-inventory-1` (and `orders`, `gateway`, `controller`) starts cleanly and passes `/healthz`.
+- **Actual:** `dependency failed to start: container opspilot-inventory-1 is unhealthy`; `opspilot-inventory-1` is `restarting`.
+- **Evidence:**
+  `docker compose ... logs --tail 60 inventory`:
+  ```
+  File "/app/lab/services/inventory/main.py", line 7, in <module>
+    from lab.common.admin import create_admin_router
+  File "/app/lab/common/__init__.py", line 1, in <module>
+    from lab.common.admin import create_admin_router
+  File "/app/lab/common/admin.py", line 17, in <module>
+    from lab.common.settings import LabSettings
+  File "/app/lab/common/settings.py", line 5, in <module>
+    from shared.settings_validators import require_non_blank_secret
+  ModuleNotFoundError: No module named 'shared'
+  ```
+- **Suspected Cause:** `infra/Dockerfile.lab` lines 26-27 only run `COPY lab/ lab/` and `COPY apps/ apps/`, omitting `COPY shared/ shared/`, which `lab/common/settings.py:5` imports since the `D-016` fix.
+
+---
+
+## D-025 — `observability/__init__.py` -> `observability/cost.py` imports `agent.llm.interface`, crashing `broker` and `verifier` containers (`ModuleNotFoundError: No module named 'agent'`)
+
+- **ID:** `D-025`
+- **Severity:** `high`
+- **Feature:** `F9` / `F10` / `F12` (Broker, Verifier & Observability Import Boundary)
+- **Status:** Fixed on `testing-fixes` (commit `12cef70`; moved `BudgetExceededError` & `TokenBudgetGuard` into `shared/llm_budget.py`, decoupled `observability/__init__.py` from `observability.llm_wrapper`, updated `observability/cost.py` to `shared.llm_budget`; extended `test_broker_checks_and_loop.py` & `test_verifier_data_access.py` to walk parent `__init__.py` + `observability`; failed `1 failed` each before fix -> `2 passed` each + `36 passed, 2 skipped` in observability/LLM tests after fix)
+- **Steps to Reproduce:**
+  1. Start `opspilot-broker-1` and `opspilot-verifier-1` via `docker compose ... up -d broker verifier`.
+  2. Inspect `docker logs opspilot-broker-1` and `docker logs opspilot-verifier-1`.
+- **Expected:** `broker` and `verifier` start cleanly and never depend on `agent/`.
+- **Actual:** Both `opspilot-broker-1` and `opspilot-verifier-1` crash-loop (`Restarting (1)`).
+- **Evidence:**
+  ```
+  File "/app/broker/main.py", line 39, in <module>
+    from observability.tracer import get_tracer
+  File "/app/observability/__init__.py", line 10, in <module>
+    from observability.cost import (
+  File "/app/observability/cost.py", line 19, in <module>
+    from agent.llm.interface import TokenBudgetGuard
+  ModuleNotFoundError: No module named 'agent'
+  ```
+  (Identical traceback from `/app/verifier/main.py`, line 28.)
+- **Suspected Cause:** `observability/__init__.py` eagerly imports `observability.cost`, which imports `TokenBudgetGuard` from `agent.llm.interface` at module import time, breaking both the container packaging and the `broker`/`verifier` isolation boundary against `agent/`.
+
+---
+
+## D-026 — `opspilot-otel-collector-1` crash-loops because `/telemetry/traces/spans.jsonl` parent directory does not exist
+
+- **ID:** `D-026`
+- **Severity:** `medium`
+- **Feature:** `F1` / `F12` (OTel Collector)
+- **Status:** Fixed on `testing-fixes` (commit `da10fa5`; `lab/common/logging.py` creates `traces/` alongside `logs/` and `otel-collector` `depends_on: inventory: condition: service_healthy`; `tests/test_otel_collector_config.py` failed `2 failed` before fix -> `5 passed in 4.48s` with `test_lab_telemetry.py` + `check_container_hygiene.py` `total_violations=0` after fix)
+- **Steps to Reproduce:**
+  1. Start `otel-collector` via `docker compose ... up -d otel-collector`.
+  2. Check `docker logs opspilot-otel-collector-1`.
+- **Expected:** `opspilot-otel-collector-1` starts and stays `Up`.
+- **Actual:** `opspilot-otel-collector-1` crash-loops (`Restarting (1)`).
+- **Evidence:**
+  `Error: cannot start pipelines: open /telemetry/traces/spans.jsonl: no such file or directory`
+- **Suspected Cause:** The telemetry directory/volume mounted into `otel-collector` does not pre-create the `traces/` subdirectory before `otelcol-contrib` opens `/telemetry/traces/spans.jsonl`.
+
+---
+
+## D-027 — `scripts/seed_dev.py` writes fake `dev_pbkdf2_` hashes incompatible with Argon2id `verify_password`, breaking `/auth/login` for all seeded demo users
+
+- **ID:** `D-027`
+- **Severity:** `high`
+- **Feature:** `F4` / `F11` (Auth / Demo Seed)
+- **Status:** Fixed on `testing-fixes` (commit `5204020`; `scripts/seed_dev.py` uses `apps.api.auth.passwords.hash_password` Argon2id and enforces `OPSPILOT_ENV in {"dev", "demo", "test", "local"}`; `tests/test_seed_dev_login_pg.py` failed `2 failed` before fix -> `2 passed in 13.98s` on PG18 after fix)
+- **Steps to Reproduce:**
+  1. Run `scripts/seed_dev.py` against Postgres.
+  2. `POST /auth/login` with `{"email": "reviewer@acme.example.com", "password": "acme_reviewer_pw"}`.
+- **Expected:** `200 OK` with session cookie and CSRF cookie.
+- **Actual:** `401 Unauthorized`: `{"detail":"Invalid credentials","error":{"code":"unauthorized","message":"Invalid credentials","details":{}}}`.
+- **Evidence:**
+  - `scripts/seed_dev.py:28` computes `"dev_pbkdf2_" + hashlib.sha256(...).hexdigest()[:32]`.
+  - `apps/api/auth/routes.py:122` calls `apps.api.auth.passwords.verify_password(user.password_hash, req.password)`, which calls `argon2.PasswordHasher().verify(...)` and catches `VerificationError` -> `False`.
+- **Suspected Cause:** `scripts/seed_dev.py` was written with a placeholder `dev_pbkdf2_` sha256 helper instead of calling `apps.api.auth.passwords.hash_password(...)`.
+
+---
+
+## D-028 — `WorkerService.claim_next_run()` returns stale `version`, causing `WorkerService.run_once()` to fail with `ConcurrentModificationError`
+
+- **ID:** `D-028`
+- **Severity:** `high`
+- **Feature:** `F5` / `F8` (Worker Run Claim & Execution)
+- **Status:** Fixed on `testing-fixes` (commit `849b09b`; `WorkerService.claim_next_run()` checks unleased/expired lease on `queued` runs and returns post-`append_event` `fresh_version`; `tests/test_worker_claim_version_pg.py` failed `2 failed` before fix -> `8 passed in 11.84s` with `test_worker_and_graph.py` on PG18 after fix)
+- **Steps to Reproduce:**
+  1. Create a `queued` run (`version=1`) in Postgres.
+  2. Call `WorkerService(...).run_once()`.
+- **Expected:** Worker claims the run, transitions `queued -> investigating`, and runs the investigator graph.
+- **Actual:** `process_run()` raises `apps.api.domain.errors.ConcurrentModificationError: Concurrent modification on entity ...: expected version 1, but found version 2`.
+- **Evidence:**
+  - `agent/worker.py:214-223`: `claim_next_run()` calls `RunService(session).append_event(..., event_type="worker_claimed", ...)` (which increments `runs.version` from `1` to `2`), and then returns the stale `version` (`1`) read before `append_event()`.
+  - `agent/worker.py:505-512`: `process_run()` calls `fenced_run_service.transition(..., expected_version=expected_version)` with `expected_version=1`, raising `ConcurrentModificationError`.
+- **Suspected Cause:** `claim_next_run()` returns the pre-`append_event` `version` instead of refreshing `version` after `append_event()`.
