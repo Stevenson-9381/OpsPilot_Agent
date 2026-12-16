@@ -32,10 +32,10 @@ from baseline.b2_llm_no_tools import run_b2
 from evals.graders.diagnosis import grade_diagnosis
 from evals.graders.models import Diagnosis
 from lab.scenarios.loader import load_scenario
+from observability.llm_wrapper import TracedLLMClient
 from observability import (
     NoopTracer,
     PostgresTracer,
-    TracedLLMClient,
     compute_run_cost,
     cost_per_correct_resolution,
     derive_trace_id,
@@ -44,6 +44,7 @@ from observability import (
     reset_tracer,
     set_tracer,
 )
+from observability.llm_wrapper import TracedLLMClient
 from shared.plans import PlanStatus
 from shared.targets import TargetState
 from tests.test_investigator_loop_deterministic import build_test_snapshot_environment

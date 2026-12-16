@@ -16,7 +16,7 @@ from uuid import UUID
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.llm.interface import TokenBudgetGuard
+from shared.llm_budget import TokenBudgetGuard
 
 DEFAULT_PRICES_PATH = Path("config/prices.yaml")
 ONE_MILLION = Decimal("1000000")

@@ -22,7 +22,6 @@ from observability.cost import (
     load_price_table,
     require_model_prices,
 )
-from observability.llm_wrapper import TracedLLMClient
 from observability.policy import (
     NEVER_EXPORTED_FIELDS,
     ObservabilityPolicy,
@@ -58,7 +57,6 @@ __all__ = [
     "PriceTable",
     "RunCost",
     "SpanHandle",
-    "TracedLLMClient",
     "Tracer",
     "UnverifiedModelPriceError",
     "WorstCaseEstimate",

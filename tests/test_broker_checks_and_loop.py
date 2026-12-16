@@ -265,12 +265,16 @@ def _find_transitive_forbidden_imports(
             filename = str(path)
 
         for imp in _extract_imports(src, filename, mod):
-            if imp.startswith(_FORBIDDEN_PREFIXES):
-                violations.append((mod, imp))
-            elif imp not in visited and (
-                (overrides and imp in overrides) or _resolve_local_module(imp) is not None
-            ):
-                queue.append(imp)
+            # Include parent packages (Python executes __init__.py on submodule import)
+            parts = imp.split(".")
+            candidates = [".".join(parts[:i]) for i in range(1, len(parts) + 1)]
+            for cand in candidates:
+                if cand.startswith(_FORBIDDEN_PREFIXES):
+                    violations.append((mod, cand))
+                elif cand not in visited and (
+                    (overrides and cand in overrides) or _resolve_local_module(cand) is not None
+                ):
+                    queue.append(cand)
 
     return violations
 
