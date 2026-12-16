@@ -274,7 +274,7 @@ Running `pytest tests/test_approval_service_pg.py -v` alone failed collection (`
 - **ID:** `D-013`
 - **Severity:** `high`
 - **Feature:** `F8` / `F9` (Approval & Broker Idempotency)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (added behavioural/property tests in `tests/test_action_key_behaviour.py` covering pinned encoding vector, determinism, `plan_id`/`plan_hash` sensitivity, shared-target collision resistance, and 200 random plans; `4 passed in 0.16s` on real code, `DETECTED` `4 failed in 0.33s` against `M03_action_key_uniqueness` in temp copy)
 
 ### Evidence
 Mutating `shared/plans.py::compute_action_key()` to return `"0" * 64` in a temp copy of the repo **SURVIVED** `tests/test_approval_and_interrupt.py` + `tests/test_shared_plans.py` (`43 passed, 1 warning`). Existing tests assert length/hex format and same-input determinism, not collision resistance across distinct `(plan_id, plan_hash)` inputs.
@@ -286,7 +286,7 @@ Mutating `shared/plans.py::compute_action_key()` to return `"0" * 64` in a temp 
 - **ID:** `D-014`
 - **Severity:** `high`
 - **Feature:** `F9` (Broker Precheck B4)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (added offline unit tests in `tests/test_broker_b4_offline.py` failing each leg separately — `stored != recomputed`, `stored != submitted`, `recomputed != submitted` — asserting `Refused(code="plan_hash_integrity_failed")`; `4 passed in 1.29s` on real code, `DETECTED` `3 failed, 1 passed in 2.80s` against `M05_b4_hash_recompute` in temp copy)
 
 ### Evidence
 Bypassing `broker/checks.py::check_b4` in a temp copy **SURVIVED** `tests/test_approval_chain_attacks.py` (`3 passed`) and `tests/test_broker_checks_and_loop.py` (`3 passed, 1 skipped` — `test_b1_to_b10_refusals_happy_path_and_fail_closed` skipped without Postgres). No offline unit test exercises `check_b4` directly.
@@ -298,7 +298,7 @@ Bypassing `broker/checks.py::check_b4` in a temp copy **SURVIVED** `tests/test_a
 - **ID:** `D-015`
 - **Severity:** `high`
 - **Feature:** `F10` (Verifier Probe Agreement)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (added boundary tests in `tests/test_verifier_probe_boundary.py` for `required_consecutive` `N-1`/`N`/`N+1` under both `probe.ok=False` and `probe.ok=True` and `probe_error_tolerance` `0.049`/`0.05`/`0.051`; `5 passed in 0.77s` on real code, `DETECTED` `1 failed, 4 passed in 2.07s` against `M08_probe_agreement` in temp copy)
 
 ### Evidence
 Bypassing `if (not probe.ok) and streak >= required:` in `verifier/evaluator.py:367` **SURVIVED** `tests/test_verifier_criteria_and_evaluator.py`, `tests/test_verifier_probe.py`, and `tests/verifier_adversarial/test_verifier_adversarial.py` (`18 passed, 1 skipped`).
