@@ -162,7 +162,11 @@ class WorkerService:
             )
             .where(
                 or_(
-                    RunModel.status == "queued",
+                    (RunModel.status == "queued")
+                    & (
+                        (RunModel.lease_expires_at.is_(None))
+                        | (RunModel.lease_expires_at < now_utc)
+                    ),
                     (RunModel.status.in_(("investigating", "verifying")))
                     & (RunModel.lease_expires_at < now_utc),
                     (RunModel.status == "approved")
@@ -219,8 +223,11 @@ class WorkerService:
                 payload={"worker_id": self.worker_id, "run_status": run_status},
             )
 
+        fresh_version = session.execute(
+            select(RunModel.version).where(RunModel.id == run_id)
+        ).scalar_one()
         session.commit()
-        return run_id, tenant_id, run_status, version, lease_token
+        return run_id, tenant_id, run_status, fresh_version, lease_token
 
     def update_heartbeat(
         self, session: Session, run_id: UUID, lease_token: UUID | None = None
