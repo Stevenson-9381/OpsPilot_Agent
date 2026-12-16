@@ -226,7 +226,7 @@ Running `.venv/Scripts/python.exe -m pytest -v -rs tests/test_mutation_detection
 - **ID:** `D-009`
 - **Severity:** `medium`
 - **Feature:** `F13` / `F1` (Evidence Export & Leakage)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (passed `telemetry_dir=tmp_path / "telemetry"` in `tests/test_leakage.py::test_evidence_degradation_stale_deploy_metadata` so it does not hit host `E:\telemetry\logs\gateway.jsonl`; failed before fix, `9 passed, 1 skipped in 1.11s` after fix)
 
 ### Evidence
 `scripts/export_evidence.py:232` raised `PermissionError: [Errno 13] Permission denied: 'E:\\telemetry\\logs\\gateway.jsonl'` because `/telemetry/logs/gateway.jsonl` is hardcoded instead of using a test temp path.
