@@ -322,7 +322,7 @@ Bypassing `if (not probe.ok) and streak >= required:` in `verifier/evaluator.py:
 - **ID:** `D-017`
 - **Severity:** `low`
 - **Feature:** `F0` / `F13` (Docs Hygiene)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (changed relative link in `docs/EVAL_SUMMARY_README.md:7` from `docs/EVAL_REPORT.md` to `EVAL_REPORT.md`; `scripts/check_docs_links.py` failed with `BROKEN_DOC_LINK` before fix and exited `0` after fix)
 
 ### Evidence
 `.venv\Scripts\python.exe scripts/check_docs_links.py` reported: `BROKEN_DOC_LINK: docs/EVAL_SUMMARY_README.md: broken link 'docs/EVAL_REPORT.md' -> E:\opspilot\docs\docs\EVAL_REPORT.md`.
