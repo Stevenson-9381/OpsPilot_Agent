@@ -1,0 +1,155 @@
+name: Flakiness & Order-Dependence Check (T2b)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flakiness-matrix:
+    name: 3x Full + Reverse Order + Per-Module DB Isolation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:19.0-bookworm
+        env:
+          POSTGRES_USER: opspilot
+          POSTGRES_PASSWORD: opspilot_dev_password
+          POSTGRES_DB: opspilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://opspilot:opspilot_dev_password@127.0.0.1:5432/opspilot
+      TEST_DB_URL: postgresql://opspilot:opspilot_dev_password@127.0.0.1:5432/opspilot
+      REDIS_URL: redis://127.0.0.1:6379/0
+      OPSPILOT_REQUIRE_LIVE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5.2.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5.4.0
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: uv sync --extra dev
+
+      - name: Run Alembic migrations on main DB
+        run: uv run alembic upgrade head
+
+      - name: Run 3x full suite, 1x reverse order, and unique DB per DB module
+        run: |
+          uv run python - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+          from tests.pg_isolation import create_isolated_db, drop_isolated_db
+
+          OUTCOME_RE = re.compile(r"^(tests/\S+::\S+)\s+(PASSED|FAILED|SKIPPED|ERROR)\b")
+          BASE_CMD = [
+              "uv", "run", "pytest", "-v",
+              "-m", "not lab and not live and not durability and not slow",
+              "--ignore=tests/test_migrations.py",
+          ]
+
+          def parse_outcomes(stdout: str) -> dict[str, str]:
+              res = {}
+              for line in stdout.splitlines():
+                  m = OUTCOME_RE.match(line.strip())
+                  if m:
+                      res[m.group(1)] = m.group(2)
+              return res
+
+          def discover_files() -> list[str]:
+              col = subprocess.run(BASE_CMD + ["--collect-only", "-q"], capture_output=True, text=True, check=True)
+              files, seen = [], set()
+              for line in col.stdout.splitlines():
+                  if "::" in line:
+                      f = line.split("::")[0].strip()
+                      if f.endswith(".py") and f not in seen:
+                          seen.add(f)
+                          files.append(f)
+              return files
+
+          files = discover_files()
+          runs: dict[str, dict[str, str]] = {}
+
+          for idx in (1, 2, 3):
+              p = subprocess.run(BASE_CMD, capture_output=True, text=True)
+              runs[f"run_{idx}"] = parse_outcomes(p.stdout)
+
+          p_rev = subprocess.run(BASE_CMD + list(reversed(files)), capture_output=True, text=True)
+          runs["reverse"] = parse_outcomes(p_rev.stdout)
+
+          db_modules = [
+              f for f in files
+              if any(tok in f for tok in ("_pg.py", "db_invariants", "run_events", "run_service", "evidence_store", "lifecycle", "broker", "verifier", "approval", "plan_persistence", "data_model_migrations"))
+          ]
+          isolated_outcomes: dict[str, str] = {}
+          base_pg = os.environ["TEST_DB_URL"]
+          for mod in db_modules:
+              sa_url, psy_url = create_isolated_db(base_pg, prefix="flakiness_mod")
+              env = dict(os.environ, DATABASE_URL=sa_url, TEST_DB_URL=psy_url)
+              try:
+                  subprocess.run(["uv", "run", "alembic", "upgrade", "head"], env=env, check=True)
+                  p_mod = subprocess.run(["uv", "run", "pytest", "-v", "-m", "not lab and not live and not durability and not slow", mod], env=env, capture_output=True, text=True)
+                  isolated_outcomes.update(parse_outcomes(p_mod.stdout))
+              finally:
+                  drop_isolated_db(base_pg, psy_url)
+          runs["isolated_db"] = isolated_outcomes
+
+          all_tests = sorted({k for r in runs.values() for k in r})
+          report_lines = [
+              "# Flakiness Matrix Report",
+              "",
+              "| Test | Run 1 | Run 2 | Run 3 | Reverse | Isolated DB | Flaky? |",
+              "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+          ]
+          flaky = []
+          for t in all_tests:
+              vals = [runs["run_1"].get(t, "-"), runs["run_2"].get(t, "-"), runs["run_3"].get(t, "-"), runs["reverse"].get(t, "-"), runs["isolated_db"].get(t, "-")]
+              non_dash = {v for v in vals if v != "-"}
+              is_flaky = len(non_dash) > 1 or "SKIPPED" in non_dash
+              if is_flaky:
+                  flaky.append((t, vals))
+              report_lines.append(f"| `{t}` | {vals[0]} | {vals[1]} | {vals[2]} | {vals[3]} | {vals[4]} | {'YES' if is_flaky else 'no'} |")
+
+          Path("flakiness_report.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+          print(f"Total tests tracked: {len(all_tests)}, Flaky/Skipped diffs: {len(flaky)}")
+          for t, vals in flaky:
+              print(f"  FLAKY/SKIP: {t} -> {vals}")
+          if flaky:
+              sys.exit(1)
+          PY
+
+      - name: Upload flakiness report artifact
+        if: always()
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: flakiness-report
+          path: flakiness_report.md

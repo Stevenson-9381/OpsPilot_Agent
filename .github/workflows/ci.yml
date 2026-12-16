@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17.4-alpine
+        image: postgres:19.0-bookworm
         env:
           POSTGRES_USER: opspilot
           POSTGRES_PASSWORD: opspilot_dev_password
@@ -142,7 +142,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:17.4-alpine
+        image: postgres:19.0-bookworm
         env:
           POSTGRES_USER: opspilot
           POSTGRES_PASSWORD: opspilot_dev_password
@@ -203,6 +203,20 @@ jobs:
         run: |
           uv run pytest tests/test_evals_cases.py tests/test_evals_runner.py tests/test_evals_grading.py tests/test_evals_robustness.py tests/test_evals_live_recovery.py tests/test_preregistration.py tests/test_prereg_regression_guard.py tests/test_eval_report.py tests/test_freeze_snapshots_sealed_mode.py tests/test_sealed_custody.py -v
           uv run python -m evals.baseline_runner --variants b0,b1,b2 --scenarios all --trials 1 --offline
+
+      - name: DB-backed tests (OPSPILOT_REQUIRE_LIVE=1 fail on any skip)
+        run: |
+          OPSPILOT_REQUIRE_LIVE=1 uv run pytest -v \
+            tests/test_approval_service_pg.py \
+            tests/test_broker_db_pg.py \
+            tests/test_broker_dispatch.py \
+            tests/test_broker_reconcile.py \
+            tests/test_role_column_grants_pg.py \
+            tests/test_verifier_db_pg.py \
+            tests/test_observability_db_pg.py \
+            tests/test_postgres_evidence_store.py \
+            tests/test_db_invariants.py \
+            tests/test_run_service.py
 
       - name: Full offline pytest sweep (excluding lab, live, durability, slow)
         run: uv run pytest -v -m "not lab and not live and not durability and not slow"

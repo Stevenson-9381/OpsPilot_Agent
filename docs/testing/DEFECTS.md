@@ -250,7 +250,7 @@ Running `.venv/Scripts/python.exe -m pytest -v -rs tests/test_mutation_detection
 - **ID:** `D-011`
 - **Severity:** `medium`
 - **Feature:** `F0` / `F4` (Infra & DB Parity)
-- **Status:** Open — Diagnosed (no fix applied)
+- **Status:** Fixed on `testing-fixes` (regression test `tests/test_compose_ci_parity.py::test_ci_and_compose_postgres_major_version_match` failed `1 failed` before fix, passed `1 passed` after updating `.github/workflows/ci.yml`, `flakiness.yml`, `lab_nightly.yml`, and `nightly-or-manual.yml` to `postgres:19.0-bookworm`; Codespace DB-backed re-run pending Codespace start / CI `flakiness.yml` run)
 
 ### Evidence
 `.github/workflows/ci.yml:63,145` specifies `image: postgres:17.4-alpine`, whereas `infra/docker-compose.yml:21` and `infra/docker-compose.lab.yml:44` specify `image: postgres:19.0-bookworm`.
