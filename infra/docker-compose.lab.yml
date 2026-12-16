@@ -187,6 +187,9 @@ services:
       - telemetry:/telemetry:rw
     networks:
       - lab
+    depends_on:
+      inventory:
+        condition: service_healthy
 
   controller:
     build:

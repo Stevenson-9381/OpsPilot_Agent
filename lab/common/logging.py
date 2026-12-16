@@ -94,6 +94,10 @@ def setup_lab_logging(
     # Attempt to prepare telemetry file handler
     try:
         os.makedirs(log_dir, exist_ok=True)
+        os.makedirs(
+            os.path.join(os.path.dirname(os.path.abspath(log_dir)), "traces"),
+            exist_ok=True,
+        )
         file_path = os.path.join(log_dir, f"{service_name}.jsonl")
         file_handler = logging.FileHandler(file_path, mode="a", encoding="utf-8")
         handlers.append(file_handler)
